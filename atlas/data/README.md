@@ -150,7 +150,15 @@ hole: where the read behind it fails, the rule selects a different mode that sta
   grows with it: one name per member.
 - `<memory_card_file>` — a memory card a slot opens by name, picked from the card folder's own listing by an option or
   by the core's default for the slot (PCEE2). One value per card in use, so two slots on one file fill it once; where
-  the folder cannot be listed the rule selects a mode that names the folder without file names.
+  the folder cannot be listed the rule selects a mode that names the folder without file names. The rule says which
+  slots read each value, and the answer's group for it carries them.
+
+A group whose files the console reads by slot carries `slots`: an object mapping each name of `files` and `observe` to
+the slot that reads it (`"<rom_stem>.srm": "1"`, `"Mcd002.ps2": "2"`), every name once (#577 D23). A group holding two
+slots' files reaches the answer as one group per slot, each naming its `slots`; a group without the key states none. An
+`unnamed` group has no names to map, so where its slots depend on what the card's rule reads, the rule states them:
+PCEE2's folder that cannot be listed is read by the slots switched on, and its folder under a PCSX2 ini states its slots
+as not established (`null`, #577 D24), since the ini's multitap entries may add cards atlas does not read.
 
 A group may also carry `observe`: candidates wider than the declared defaults, probed on the machine because they exist
 only when configured (Flycast's slot-2 VMUs beside the four port-1 cards). Since issue #89 an **observation gate** can
@@ -1246,14 +1254,13 @@ and for nothing else.
 
 ## `launch_formats.json` — formats that need an installation step before anything launches
 
-Read by `atlas.launch_formats`, behind the `needs-installation` verdict of the launchability question (issue #36). The
-accept-list read off the machine states only that the frontend will not scan a file — never why. For some files the why
-matters more than the no: a PSN `.pkg` is the distribution form of the content itself, RPCS3 has to install it into
-`dev_hdd0` before anything can launch, and for digital-only titles no other form exists — so "not accepted, pick another
+Read by `atlas.launch_formats`, behind the `needs-installation` verdict of the launchability question (issue #36). Some
+files are the distribution form of the content itself: a PSN `.pkg` has to be installed into `dev_hdd0` by RPCS3 before
+anything can launch, and for digital-only titles no other form exists — so "this entry does not start it, pick another
 file" is the wrong advice. That is world knowledge about a platform, written nowhere on the machine, so it lives here:
-keyed by the atlas system id and the exact extension token ES-DE would derive (case-sensitive, leading dot), each entry
-with its statement and its citation. The table is consulted only where the extension is already outside the machine's
-own accept-list — what the catalogue declares launchable, is launchable, and this file never overrides a read.
+keyed by ES-DE's system name and the exact extension token ES-DE would derive (case-sensitive, leading dot), each entry
+with its statement and its citation. The table is consulted before any entry is asked, whatever the system's accept-list
+says: the record is about the platform's format, and the question is the emulator's (issue #776).
 
 Each entry also names its `installers` (schema 2, issue #717): the emulators that install the format, each by the token
 ES-DE's own commands spell it with (the `X` of `%EMULATOR_X%`), so the verdict can name them as data and join each to
@@ -1269,10 +1276,19 @@ core and its archives RetroArch opens for it, while a standalone opens the file 
 not know, and that knowledge is written nowhere on the machine atlas can read as text. `accepts` are extension tokens
 recorded lowercase and matched case-insensitively (the gate is the emulator's loader, not ES-DE's case-exact scan);
 `archives` is whether the loader opens containers at all — no RetroArch stands in front of a standalone to pick a file
-out of a zip. An emulator absent from the block is one whose loader nobody has read: the answer states
-`entry-format-unestablished`, never "refuses" — the same absence discipline the mods table spells out. RPCS3 and
-DuckStation are the exceptions the next two paragraphs name: absent from the block, and read all the same, RPCS3 by its
-boot and DuckStation by its open of a disc file.
+out of a zip. Where the loader does open them, as PPSSPP opens a `.zip` and boots the image inside it (issue #744), an
+archive the card takes answers `launchable` with `archive-contents-unread` rather than `entry-format-content-unread`:
+what loads is inside the archive, which atlas does not read. An emulator absent from the block is one whose loader
+nobody has read: the verdict is `unestablished` with `entry-format-unestablished`, never a refusal — the same absence
+discipline the mods table spells out. RPCS3 is the exception the next paragraph names: absent from the block, and read
+all the same, by its boot.
+
+Every card states what its loader does with a directory it is handed (`directories`, schema 5, issue #776), read at the
+card's build: `recognises` lists the names inside a directory the loader starts one by, in the order it tests them, and
+an empty list says it starts no directory at all, with `source` citing it. Azahar, Dolphin, PrimeHack, DuckStation and
+PCSX2 start none — each recognises a path by its extension or requires a file — and PPSSPP starts a directory holding
+`EBOOT.PBP`, booting that file, or one holding `PSP_GAME`, mounted as the disc. A directory is never judged by its name:
+no emulator here asks for one with a particular suffix, which is ES-DE's scan rule and goes only into the naming caveat.
 
 RPCS3's entries in the catalogue's own command shapes are not judged by this block at all (issue #618). What the
 Directory and ISO entries boot depends on the content — the folder's layout, the image's header and the files inside it,
@@ -1280,12 +1296,25 @@ the PARAM.SFO's category — not on an extension, so `atlas.rpcs3_boot` reads th
 Serial entry answers that RPCS3's game registry is not read. No RPCS3 card stands here, so an RPCS3 entry of any other
 shape — one without `--no-gui`, say — keeps `entry-format-unestablished`.
 
-DuckStation has no card either, and its entries that hand it the file's path (`-batch %ROM%` and `%ROM%`) are judged for
-a disc file by what DuckStation opens through it (issue #716): `atlas.disc_opens` reads a `.cue`, an `.m3u`, a bare
-image and an `.mds` the way DuckStation opens them. Every other file, and a DuckStation entry of another shape, keeps
-`entry-format-unestablished`.
+DuckStation's entries that hand it the file's path (`-batch %ROM%` and `%ROM%`) are judged for a disc file by what
+DuckStation opens through it (issue #716): `atlas.disc_opens` reads a `.cue`, an `.m3u`, a bare image and an `.mds` the
+way DuckStation opens them, and that reading answers before the card is asked. DuckStation's card (issue #744) answers
+every other file for the `-batch %ROM%` entries; a DuckStation entry of another shape, a bare `%ROM%` among them, keeps
+`entry-format-unestablished` for those files.
 
-A card may state three things more (schema 3, issue #618): Dolphin's states the first two, PrimeHack's all three.
+PCSX2's, PPSSPP's and DuckStation's cards (issue #744) are read at the builds RetroDECK ships, PCSX2 v2.8.2, PPSSPP
+v1.20.4 and DuckStation 1f6de046b. PCSX2 boots any file with no extension check and picks its reader by the extension,
+so the card takes what a reader opens as a disc image and refuses what PCSX2 never reads as a game — an archive, a
+`.ciso` or `.isz` it reads unopened and boots its BIOS from with no game, and a `.cue`, `.m3u` or `.desktop` shortcut
+too small to be an image. PPSSPP decides by the file's bytes, so its card takes the psp list's formats and refuses only
+`.7z`, an archive it identifies and never boots; it opens a `.zip` itself. DuckStation refuses every extension its disc
+open does not know, archives among them. Every take reads the content after, which the cards do not. The builds EmuDeck
+installs were read too: PCSX2's newest release and PPSSPP's Flathub build decide nothing differently, and upstream
+DuckStation takes `.ccd`, `.cpe` and `.elf`, which its card states as `build_dependent`.
+
+A card may state four things more: `arguments`, `content_checked` and `build_dependent` (schema 3, issue #618) and
+`build` (schema 4, issue #744). Dolphin's states the first two, PrimeHack's the first three, PCSX2's and PPSSPP's all
+but `build_dependent`, and DuckStation's all four.
 
 - `arguments` — the argument lists the card was read for: the words a command hands the emulator after its token, each
   list handing it `%ROM%` exactly once. An entry whose command hands the emulator anything else is one the card does not
@@ -1298,10 +1327,17 @@ A card may state three things more (schema 3, issue #618): Dolphin's states the 
   the builds; an extension listed here is not in `accepts`. It answers `entry-format-build-dependent`, unestablished,
   because a refusal would not hold on every machine the card serves: PrimeHack's `.bin`, in the disc set of the Flathub
   build EmuDeck installs and not in the one RetroDECK ships.
+- `build` — the revision the card was read at, one of the builds the emulator's save card pins in
+  `standalone_saves.json`. The stamp that holds a pin against the deployed binary stays there, so the pin has one home;
+  `tests/test_launch_formats.py` fails where a card names a revision its save card does not pin, or one its `source`
+  does not cite, and, where the emulator is deployed, where the build whose stamp the deployed binary carries is not the
+  one the card names. Azahar's, Dolphin's and PrimeHack's cards, read before the key, state their revision in `source`
+  alone.
 
 The loader refuses any other key, an `arguments` that is not a non-empty list of distinct word lists each handing
 `%ROM%` once, a `content_checked` that is not a boolean, and a `build_dependent` that is empty, keys an extension the
-way `accepts` may not, or names one `accepts` already carries.
+way `accepts` may not, or names one `accepts` already carries, and a `build` that is not a non-blank string without
+surrounding space.
 
 ## `frontend_path.json` — the `PATH` a frontend on the host searches, and the directory it runs in
 
@@ -1409,18 +1445,21 @@ answers stop carrying it. No code names an arrangement's evidence state. Re-pinn
 — every fixture stating the old version is a drifted machine afterwards, and the runner enforces it
 (`docs/re-verification.md`, step 5).
 
-## `system_ids.json` — the whole system vocabulary
+## `system_ids.json` — one catalogue's system names
 
-Every id a question about a system can take, read by `atlas.systems`. One list, nothing else in the file.
+The system names one pinned catalogue (RetroDECK 0.10.9b's) declares, read by `atlas.systems` (`known_systems()`,
+`from_esde_system()`). It is not the set a question takes: a question about a system takes a name in the installation's
+own catalogue source or a pair of any source of the platform table (#784 D43), and #797 replaces this list with the
+table.
 
 ```json
 "systems": ["3do", "gb", "n64", …]
 ```
 
-The ids are **ES-DE's system names**, because that is what a frontend catalogue declares and what the questions answer
-about. Cited to the `es_systems.xml` of a pinned build, so the set is checkable rather than an opinion: a name that file
-does not declare is not an id, however plausible. Commented-out blocks are not declarations and are not included — the
-guard test parses the file with ElementTree, which drops them, and asserts set-identity with this list.
+The ids are **ES-DE's system names**, cited to the `es_systems.xml` of a pinned build, so the set is checkable rather
+than an opinion: a name that file does not declare is not an id, however plausible. Commented-out blocks are not
+declarations and are not included — the guard test parses the file with ElementTree, which drops them, and asserts
+set-identity with this list.
 
 Schema 2 added `platforms`: each system's `<platform>` tags from the same build, read the way ES-DE reads them
 (lowercased, `readList`-split, `ignore` clears the list). This is the snapshot column the platform questions fall back
@@ -1428,86 +1467,81 @@ to when a system's tags cannot be read live — a sealed catalogue's derived sys
 declare — and every such answer says `tags_source: vocabulary` rather than passing the snapshot off as a read. The same
 guard test holds this column to the deployed file, tag for tag.
 
-**No foreign vocabulary belongs here.** Another product's platform identifiers — a library manager's slugs, a metadata
-service's ids — stay out; the public vocabularies atlas translates (IGDB, libretro, the two scraper id spaces) live in
-`platform_ids_crosswalk.json` below, keyed by platform, and in `platform_ids_by_system.json` after it for the few ids
-that stand for one system.
+**No other vocabulary belongs here.** This file is ES-DE's id set and its tags; every other source's keys — RomM's slugs
+and folders, the distributions' folders, libretro's database names, the scraper and registry ids — are columns of
+`platform_table.json` below, which maps them onto one another.
 
 **The loader is fail-closed**: an unreadable schema, an empty list, an entry that is not a non-empty string, a repeated
 id and a platform column that does not cover exactly the id set each fail the load. A vocabulary whose own account of
 itself does not add up would answer "not an id" for names that are, and a caller validating against it would delete the
 mapping that was right.
 
-## `platform_ids_crosswalk.json` — the public identities of each platform
+## `core_systems.json` — the system a core without a database name is named by
 
-What a **platform** — the family a `<platform>` tag names, `snes`, `arcade`, `ps4` — is called in the public
-vocabularies: its IGDB platform records, its libretro database names, and the ScreenScraper / TheGamesDB numeric ids
-ES-DE's own scrapers use. Read by `atlas.platforms`; regenerated by `scripts/generate_platform_crosswalk.py` from pinned
-sources (ES-DE v3.4.1 for the vocabulary and the two scraper maps; RomM 5.1.0's maintained tables for the IGDB and
-libretro identities), with the platform-to-identity join hand-curated in that script — no upstream publishes it, and the
-namespaces are not transformable by rule (`cdimono1` vs `philips-cd-i`).
+A bare RetroArch names its systems by the libretro database names its cores' `.info` files declare (#784 D46). A core
+that declares none would be named by nothing, so this file states, per core, the pair it is named by instead — keyed by
+the `.so` short name, read by `atlas.firmware.packaged_core_systems`:
 
 ```json
-"gba": {
-  "igdb": [{ "id": 24, "slug": "gba", "name": "Game Boy Advance" }],
-  "libretro": ["Nintendo - Game Boy Advance"],
-  "screenscraper": 12,
-  "thegamesdb": 5
-}
+"numero": {"source": "romm", "key": "ti-83", "systemname": "TI83", "citation": "…"}
 ```
 
-Three shape rules carry the meaning. The IGDB **numeric id is the stable key** — IGDB renamed platform 117's slug from
-`philips-cd-i` to `philips-cdi` under the same number, so the slug and name are conveniences recorded at the pin, never
-keys. The identity lists are **family-canonical overlaps**: the public platforms whose games belong on this ES-DE
-platform (`snes` carries IGDB's `snes` _and_ `sfam`; `naomi` carries `arcade`), which is why one IGDB id may answer
-several platforms and the consumer sees them all. And an **empty list or null is a decided absence** at the pinned
-revisions (game engines, fantasy consoles, hardware IGDB does not carry) — the generator refuses a platform it cannot
-place, so nothing here is a fallthrough. One upstream error is excluded by hand and documented in the generator: RomM
-5.1.0 names the PC Engine playlist as PC-88's libretro entry, and a known wrong value is not world knowledge.
+Each entry is a hand judgement from a table source that spells the system, with its citation: the deployed `.info` line
+that states the core's `systemname` and no database line, and the source's own line for the key. `systemname` is the
+core's own word as that `.info` states it, empty where it states none. `tests/test_core_systems_tripwire.py` holds every
+entry against the deployed cores — a core that gains a database name or changes its `systemname` turns it red — and
+holds the other direction too: every deployed core without a database name is entered here or reviewed there as a core
+no system names (a game, a player, a tool, or a system no table source spells). Each pair is a key its source holds in
+the platform table. A bare RetroArch names a core here by its pair, translated into libretro's key where the table names
+exactly one.
 
-The machine-read half — which systems declare which platform, and whether they are declared, disabled or absent on this
-installation — is never tabled here; the resolvers read the catalogue's own `<platform>` tags live.
+## `platform_table.json`, `platform_overrides.json`, `platform_excluded.json` — the platform table
 
-## `platform_ids_by_system.json` — public ids that stand for one system
+One table mapping the keys of every included source onto one another (DESIGN.md, Vocabulary; issue #784). Its unit is a
+**row**, one system at the finest distinction any source makes; a key maps to a set of rows, each covered whole unless
+an override says part or overlap, and the relation of one key to another follows from the sets and those overrides
+(`exactMatch`, `broadMatch`, `narrowMatch`, `relatedMatch`). Several pairs asked together share the rows they all reach,
+each covered whole only where every pair covers it whole, and keys relate to that composite by the same rule. Rows are
+the generator's working names (`esde:genesis`, `romm:altair-8800`) and never leave the loader. Read by
+`atlas.platforms`; regenerated by `scripts/generate_platform_table.py` from the pinned revisions its `Upstream`
+constants name — the script refuses to run unless each pin is the revision `SOURCES.md` records and every upstream there
+has a licence and a decision line — and held by `scripts/check_platform_table.py`.
 
-Some public ids name one ES-DE **system** whose `<platform>` tag other systems share. ES-DE v3.4.1 tags `cps1`, `cps2`,
-`cps3`, `model2` and `stv` `arcade` like every other arcade system, and `doom` `pc, pcwindows`; a crosswalk row for
-`arcade` carrying ScreenScraper's CPS1 id would answer all of them. These ids live here instead, keyed by system, and an
-id listed here **wins** over the crosswalk: the forward answer names the system in `systems` and leaves `platforms`
-empty. ScreenScraper's generic arcade id (`75`) is not listed, so it keeps answering every `arcade` system. One row has
-a tag of its own: `scummvm`'s libretro name sits here because the crosswalk's `scummvm` join is a decided null (RomM's
-ScummVM record carries an IGDB keyword id, not a platform id) and so copies no libretro name. Read by `atlas.platforms`;
-regenerated by `scripts/generate_platform_ids_by_system.py` from pinned sources, with the system-to-record join
-hand-curated there as the crosswalk's is.
+- **`platform_table.json`** is mechanical. `sources` lists, per column, each upstream it is read from with that
+  upstream's pinned version and revision — one entry per project, so `screenscraper` has two (ES-DE's map and RomM's
+  list; #784 D42); `keys` lists every key of every source with the citation of where the source states it, placed or
+  not; `kinds` holds the kind each Batocera, KNULLI and ROCKNIX key states (its `hardware`), mapped onto the table's
+  closed kind vocabulary; `mappings` places a key on a row with its relation, the rule that placed it (`via`), the
+  citation that rule stands on, and `valid_from`/`valid_to` (every entry runs from its source's pinned version,
+  open-ended — the shape a validity range needs once a source changes a key's meaning). The `valid_from` of a column
+  read from several projects names each with its version, comma-separated, as `es-de <version>, romm <version>`. The
+  loader refuses a generated relation other than its key's row count implies. `table_version` counts the changes a
+  released table has seen: it stays 1 until the first release that carries the table, and is bumped by hand for every
+  content change after that release (#784 D39).
+- **`platform_overrides.json`** holds the hand judgements, each with a `reason`, anchored on `(source, key)` pairs and
+  never on a row name. The loader cites a merge or a map by its anchors' own key citations; its `citation` holds only
+  the evidence it adds beyond them, `null` when it adds none — evidence repeating a citation the loader attaches from
+  the anchors, or any part of one, is refused. A `merge` says two generated rows are one system — every key on the first
+  moves to the second; a map (`source`, `key`, `rows`, `relation`) replaces one key's row set and may state
+  `narrowMatch` or `relatedMatch`; a `row_of` entry states a row's `kind` where no catalogue does, where catalogues
+  disagree, or where the row is a content subset — its kind is then `content-subset` whatever its catalogues state, and
+  the entry names the row it is a `subset_of`, which it then answers as a part of (#784 D37). The loader applies merges,
+  then maps, then kinds, whatever order the file lists them in, and refuses an override that names a key its source does
+  not have at the pin, an excluded key, or a key another map replaces, a `subset_of` naming a row that is itself a
+  subset, a `subset_of` given with a kind other than `content-subset`, and a `content-subset` row that names no
+  `subset_of`.
+- **`platform_excluded.json`** lists the keys deliberately placed on no row, each with its reason: a key that names no
+  system (libretro's test-core placeholder, a value its own source calls something else, such as IGDB 50501), or a key
+  no included source says anything about. A pair asking one answers unknown with `platform-excluded` and that reason
+  (#784 D35).
 
-```json
-"cps1": {
-  "comment": "Capcom Play System I",
-  "system": "ES-DE v3.4.1 resources/systems/linux/es_systems.xml:475 <name>cps1</name>, :489 <platform>arcade</platform>",
-  "ids": [
-    {
-      "vocabulary": "screenscraper",
-      "value": "6",
-      "source": "rommapp/romm@95599dad (tag 5.3.1) backend/handler/metadata/ss_handler.py:1124 UPS.CPS1 → :223 CPS1_SS_ID = 6"
-    }
-  ]
-}
-```
+A row's kind is a hand judgement where one is stated, else the kind a catalogue states about a key on the row (a key
+alone on the row first). The release check refuses a row with no kind, a row whose catalogues state different kinds and
+no override decides, and a key neither placed nor excluded.
 
-Every id carries its own citation. ScreenScraper's system list needs API credentials, so its ids are cited to RomM's
-table at tag 5.3.1 (`ss_handler.py`, `SCREENSAVER_PLATFORM_LIST`), the generator computing the line of each row and of
-the named constant an id is written through. libretro names come from RomM's `LIBRETRO_PLATFORM_LIST` at the same tag
-and are held against the primary authority: the generator refuses a name libretro-database does not carry as
-`rdb/<name>.rdb` at the pinned commit. The `system` field cites the system's `<name>` and `<platform>` lines in ES-DE's
-catalogue — a shared tag is why most rows exist.
-
-**The loader is fail-closed**: an unreadable schema, an empty table, a row or id with keys other than the stated ones,
-an unknown vocabulary, a numeric id (IGDB, ScreenScraper, TheGamesDB) that is not its plain decimal digits, a value with
-surrounding whitespace, and one id listed for two systems each fail the load — and so does a system that is not an atlas
-id (`system_ids.json`), because an `absent` match takes its tags from that vocabulary and would have none. That last
-rule is why Sega Model 3 is not here although RomM records its ScreenScraper id: the vocabulary list (RetroDECK
-0.10.9b's catalogue) has no `model3`, and RetroDECK's shipped `es_systems.xml` carries it only commented out, so it is
-not an id.
+Every single-key answer is recorded in its projection in `tests/data/platform_projection.json` (#784 D33), and a test
+fails, naming the keys, when the packaged files answer otherwise. After a regeneration or an override change, read that
+list: when every named key was meant to move, renew the snapshot in the same change with `mise run snapshot-platforms`.
 
 ## `emulator_settings.json` — how the emulator installs, its own directory, and one address per settings file
 
@@ -1671,9 +1705,9 @@ Shape:
 }
 ```
 
-- Keys are libretro `systemname` strings **verbatim**, not atlas system ids. That is the unit the `.info` catalogue
-  groups firmware by and therefore the unit the derivation produces; translating is not free (`Game Boy/Game Boy Color`
-  is one `systemname` over two catalogue systems), so the answer translates at its own edge, through
+- Keys are libretro `systemname` strings **verbatim**, not system names. That is the unit the `.info` catalogue groups
+  firmware by and therefore the unit the derivation produces; translating is not free (`Game Boy/Game Boy Color` is one
+  `systemname` over two catalogue systems), so the answer translates at its own edge, through
   `atlas.firmware.system_firmware_system`.
 - `verdict` — `cannot-run-without-firmware`, `runs-without-firmware`, or `open`. **`open` is a value, not an absence**:
   it is how a system whose cores contradict each other becomes visible without anyone claiming to know whether it boots.
@@ -1685,17 +1719,17 @@ Shape:
 - `cores_supplying_an_alternative` — the cores that run a system needing firmware without a file, because the core
   itself supplies a substitute. An exemption takes one of two shapes. A reason alone excuses the core wherever the entry
   reaches, for a declaration that is **correct** as it stands: PCSX ReARMed's HLE BIOS, all-optional, the case the field
-  was written around. An object adds `systems` (atlas system ids) and `substitute`, which come together or not at all,
-  for a core whose `.info` marks required the images its substitute stands in for on some of the systems it runs: PUAE's
-  AROS kickstart starts the Amiga computers, and a CD32 disc does not boot under it, while all five Amiga systems are
-  one `systemname`. That exemption holds only on a question naming one of its systems, and there the core's rows filed
-  under the system the excusing entry reaches (for PUAE, `amiga`, whichever computer is named) read `need: optional`; a
-  question about another system, or about none, answers the declaration. The firmware answer reads the field: an excused
-  core is `core-supplies-an-alternative` where its unexcused siblings are `cannot-run-without-firmware`, and a core
-  whose exemption names a substitute carries `firmware-core-substitute` on every question. It is not what makes the
-  derivation pass, which compares whole systems and never consults it. On a `cannot-run-without-firmware` entry only,
-  and each core names its own reason rather than being a bare exemption. It is not a completeness claim: a core absent
-  from it is one nobody has looked at, never one judged to be understating.
+  was written around. An object adds `systems` (the systems' ES-DE names) and `substitute`, which come together or not
+  at all, for a core whose `.info` marks required the images its substitute stands in for on some of the systems it
+  runs: PUAE's AROS kickstart starts the Amiga computers, and a CD32 disc does not boot under it, while all five Amiga
+  systems are one `systemname`. That exemption holds only on a question naming one of its systems, and there the core's
+  rows filed under the system the excusing entry reaches (for PUAE, `amiga`, whichever computer is named) read
+  `need: optional`; a question about another system, or about none, answers the declaration. The firmware answer reads
+  the field: an excused core is `core-supplies-an-alternative` where its unexcused siblings are
+  `cannot-run-without-firmware`, and a core whose exemption names a substitute carries `firmware-core-substitute` on
+  every question. It is not what makes the derivation pass, which compares whole systems and never consults it. On a
+  `cannot-run-without-firmware` entry only, and each core names its own reason rather than being a bare exemption. It is
+  not a completeness claim: a core absent from it is one nobody has looked at, never one judged to be understating.
 - **`tests/test_system_firmware_tripwire.py` is what keeps the file honest.** It recomputes the catalogue disagreements
   from the deployed `.info` files at run time and fails when it finds a system this table records no verdict for, and it
   fails when an exempted core no longer declares what its exemption excuses — everything optional for an exemption
@@ -1839,6 +1873,51 @@ Shape:
 - The carded standalone emulators need no entry here. Their word comes from the shape of their own
   `standalone_firmware.json` card — a `search` card is `by-name-then-content`, a `files` or `config_files` card is
   `by-name` — because the shape already is the statement.
+
+## `save_formats.json` — what each emulator's save files hold, for the portability question
+
+One record per emulator — keyed like the save card it labels: a core's short name, a standalone emulator's catalogue
+token — read by `atlas.save_formats.load_save_formats` and compared by `atlas.save_portability` (issue #577). The method
+and the evidence behind every record are in `docs/research/save-portability.md`.
+
+- **`formats`** names each layout once, with a sentence saying what it is. Two parts are the same data exactly where
+  their records name the same format, so a format is an identity, never a description to compare.
+- **`conversions`** are the ways one format becomes another that a source states: `from`, `to`, `rule` (`null` where a
+  program performs the conversion without a rule a client could apply) and the citation.
+- **A record** states its `kind`, the `build` it was read at — `pins`, the strings the machine names that build by (a
+  core's `library_version`, a standalone emulator's RetroDECK `component_version`), what such a string `names`
+  (`commit`, `release` or `channel`) and the `revision` — and, per system, its `parts`. A system whose files are exactly
+  another's says `same_as` instead of repeating them.
+- **A part rule** states the `memory` it holds (closed: `SAVE_MEMORIES`), its `slot`, its `format`, the `names` the save
+  card spells for it (holes match whatever filled them, but `<region>`, which matches a word of `SAVE_REGIONS` alone,
+  once per name at most, and names the part's region), optionally the `modes` it speaks for (a pattern over the save
+  answer's live mode), a `reading` whose value names the file where the answer states one, and `folder` for a card kept
+  as a directory — matched by the directory's trailing segments, as many as the name spells — and `frontend` for a file
+  RetroArch writes for the core through a memory id — the files RetroArch's `save_file_compression` turns into RZIP
+  streams, whose citation `retroarch.compressed` states once, and that RetroArch loads byte for byte into the core's
+  buffer, which `retroarch.loads_raw` cites. Its `citation` names the revision it was read at, and the loader refuses
+  one that does not. Where the part is kept differently for some kinds of cartridge (closed: `CARTRIDGE_KINDS`), `kinds`
+  maps each such kind to its format, or to `null` where the emulator runs the cartridge and keeps no such part; `format`
+  is then the format for every other kind, and `null` where the part exists for the named kinds alone. A clock part
+  names only kinds in `CLOCK_CARTRIDGE_KINDS`. `ignore` sets aside what of the save answer is no part of a game's save
+  on the system — a directory (`dir_suffix`) or files by name (`names`), exactly one of the two — with its citation,
+  which the answer states among its sources. `unread` names, with a citation saying why, the kinds the emulator runs
+  whose layout for the part no read establishes; the answer judges them unestablished. `not_run` names the cartridge
+  kinds the emulator does not run at all, each list with its citation: as the source it has no save of them to carry, as
+  the target it reads none. `mirrors` states, per list of kinds with its citation, how the emulator keeps a write
+  through a mirror of a small RAM (`folds`, `stores-unfolded` or `drops`); two records that differ leave those kinds
+  unestablished. `regionless` names, with its citation, the content `extensions` (lowercase, with their dot) the
+  emulator runs in a fallback region of its own, which atlas does not read: asked with such a content path, a part kept
+  per region is unestablished. `length` states, with its citation, what decides how long the emulator keeps the part per
+  game: `rule` (closed: `SAVE_LENGTH_RULES` — `rom-list` for a melonDS build's ROM list, `written-extent` for DeSmuME's
+  growth as far as the game writes) and, for `rom-list` alone and then required, the `revision` whose list it is, which
+  the citation must name; two lengths whose rule or revision differ leave the part unestablished, since atlas reads no
+  game code to tell which games they size apart. On a system whose records state a length, every rule states one.
+
+`tests/test_save_formats.py` holds each core's pins to the build `tests/data/core_registrations.json` captured — or, for
+a core whose registration was never captured, to the `verified_core` `save_memory.json` pins — and each standalone
+emulator's to its save card's pinned release, and holds every file a covered core's card spells, or its memory ids give,
+to a rule that claims it — so a recaptured core or an edited card fails until its record is read again.
 
 ## `core_declarations.json` — the declaration of a core shipped without its `.info`
 

@@ -65,6 +65,7 @@ INPUT_FIELDS_OPTIONAL = {
     "launch_command_query",
     "extra_content_query",
     "package_install_query",
+    "save_portability_query",
     "rom_location_query",
     "rom_locations_query",
     "entry_savefile_query",
@@ -79,6 +80,7 @@ INPUT_FIELDS_OPTIONAL = {
     "firmware_query",
     "identify_query",
     "platform_systems_query",
+    "platform_pairs_query",
     "platform_ids_query",
     "roots_query",
 }
@@ -111,7 +113,10 @@ _ENTRY_QUERY_FIELDS = frozenset({"installation", "system", "label", "content_pat
 APPENDCONFIG = "appendconfig"
 _LAUNCH_QUERY_FIELDS = frozenset({"cwd", APPENDCONFIG})
 QUERY_FAMILY_FIELDS: dict[str, frozenset[str]] = {
-    "savefile_query": _PLACEMENT_QUERY_FIELDS | _LAUNCH_QUERY_FIELDS,
+    # The save question alone takes the content's system: it keys a core's
+    # recorded file set (#784 D44), and every other placement answers the same
+    # with or without one.
+    "savefile_query": _PLACEMENT_QUERY_FIELDS | _LAUNCH_QUERY_FIELDS | {"system"},
     "savestate_query": _PLACEMENT_QUERY_FIELDS | _LAUNCH_QUERY_FIELDS,
     "screenshot_query": _PLACEMENT_QUERY_FIELDS,
     "texture_query": _PLACEMENT_QUERY_FIELDS,
@@ -138,6 +143,12 @@ QUERY_FAMILY_FIELDS: dict[str, frozenset[str]] = {
     # A package install is asked of one system and one absolute path — a
     # package or a folder of them — optionally of the entry a label names.
     "package_install_query": frozenset({"installation", "system", "content_path", "label"}),
+    # Whether one entry reads the save another wrote (issue #577) is asked of
+    # two catalogue entries of one system, named by their labels, and takes
+    # every argument the entry's own save question takes, which it asks of
+    # both.
+    "save_portability_query": frozenset({"installation", "system", "source", "target", "content_path"})
+    | _LAUNCH_QUERY_FIELDS,
     # ROM placement is asked of one system; content plays no part in where a
     # system's ROMs live, so unlike the catalogue query this one takes no path.
     "rom_location_query": frozenset({"installation", "system"}),
@@ -148,6 +159,8 @@ QUERY_FAMILY_FIELDS: dict[str, frozenset[str]] = {
     # The platform questions (issue #68): forward takes a public vocabulary and
     # a value in it, reverse takes one system.
     "platform_systems_query": frozenset({"installation", "vocabulary", "value"}),
+    # The multi-pair form (#784 D7, D9) takes the pairs, each [source, key] or [source, key, version].
+    "platform_pairs_query": frozenset({"installation", "pairs"}),
     "platform_ids_query": frozenset({"installation", "system"}),
     # The roots question (issue #612) is always asked of one arrangement by
     # name, as its CLI form asks it.
@@ -174,12 +187,31 @@ AGGREGATE_QUESTION_FIELDS = {
     "emulators_for": ({"question", "system"}, {"content_path"}),
 }
 AGGREGATE_ANSWER_FIELDS = {"installation", "answer"}
+# The save-portability vocabularies, mirrored from atlas.save_portability and
+# atlas.save_formats: a part's and a pair's verdict, mildest first (the order
+# the pair's summary is the most severe of), what differs on a same-data part,
+# and the memory a part holds.
+KNOWN_PORTABILITY_VERDICTS = ["same-files", "same-data", "convertible", "unestablished", "not-readable"]
+KNOWN_SAVE_MOVES = ["directory", "name", "granularity"]
+KNOWN_SAVE_MEMORIES = {
+    "memory-card",
+    "internal-backup-ram",
+    "cartridge-backup-ram",
+    "cartridge-ram",
+    "cartridge-clock",
+    "internal-storage",
+}
+# The regions a part is kept apart for (#577 D21), mirrored from
+# atlas.save_formats.SAVE_REGIONS.
+KNOWN_SAVE_REGIONS = {"USA", "EUR", "JAP"}
+SAVE_PORTABILITY_FIELDS = {"verdict", "source", "target", "parts", "caveats", "resolution"}
+SAVE_PART_FIELDS = {"memory", "slot", "region", "verdict", "source_group", "target_group", "moves", "conversion"}
 # The launchability verdicts — the vocabulary expected.launchable.verdict draws
 # from, mirrored from atlas.installations.LAUNCH_VERDICTS.
 KNOWN_LAUNCH_VERDICTS = {
     "launchable",
-    "not-accepted",
     "entry-not-accepted",
+    "unestablished",
     "needs-installation",
     "unknown",
 }
@@ -222,10 +254,53 @@ LAUNCHER_STEP_ORDER = (
     "cloud-sync-upload",
     "saves-marker-removal",
 )
-# The platform vocabularies, statuses and tag sources mirror atlas.platforms /
-# atlas.installations — closed sets.
-KNOWN_PLATFORM_VOCABULARIES = {"igdb", "libretro", "screenscraper", "thegamesdb"}
+# The platform table's own columns, read off the packaged table (stdlib json,
+# no atlas import); the statuses, relations and tag sources mirror
+# atlas.platforms / atlas.installations — closed sets.
+PLATFORM_TABLE = REPO_ROOT / "atlas" / "data" / "platform_table.json"
+PLATFORM_SOURCES = list(json.loads(PLATFORM_TABLE.read_text(encoding="utf-8"))["sources"])
+# The keys the table places on no row on purpose, with the reason each pair's caveat repeats (#784 D35).
+PLATFORM_EXCLUDED = {
+    (entry["source"], entry["key"]): entry["reason"]
+    for entry in json.loads((REPO_ROOT / "atlas" / "data" / "platform_excluded.json").read_text(encoding="utf-8"))[
+        "excluded"
+    ]
+}
+# The pseudo-source of a bare folder name and the folder vocabularies it is the union of (#784 D14).
+PLATFORM_FOLDER_SOURCE = "folder"
+PLATFORM_FOLDER_SOURCES = ("esde", "retrodeck", "emudeck", "romm-folder", "batocera", "knulli", "rocknix")
+# Why a pair answers unknown, one code per cause: a source the table lacks (#784 D31), a key the table
+# excludes on purpose (D35), a key its source lacks.
+PLATFORM_UNKNOWN_PAIR_CODES = frozenset({"platform-unmapped", "platform-source-unknown", "platform-excluded"})
+# The pairs share a system only through different parts or overlaps of it (#784 D40).
+PLATFORM_PARTS_UNESTABLISHED = "platform-parts-unestablished"
+# The translation's caveats a handle answer repeats: why a pair is unknown, and that pairs meet through parts or
+# overlaps.
+PLATFORM_LIFTED_CODES = PLATFORM_UNKNOWN_PAIR_CODES | {PLATFORM_PARTS_UNESTABLISHED}
+KNOWN_PLATFORM_RELATIONS = {"exactMatch", "broadMatch", "narrowMatch", "relatedMatch"}
+KNOWN_PLATFORM_PAIR_STATUSES = {"known", "unknown"}
+KNOWN_PLATFORM_INTERSECTION_STATUSES = {"agreed", "conflict", "unknown"}
 KNOWN_PLATFORM_STATUSES = {"declared", "disabled", "absent"}
+# A system an answer names, as a pair (#784 D47), and how the system a question
+# was asked about was resolved (D44, D49): the tiers that may name it — related
+# systems never do — and the codes one of which says why none was named.
+SYSTEM_PAIR_FIELDS = {"source", "key"}
+RESOLUTION_FIELDS = {"status", "system", "relation", "candidates", "translation"}
+RESOLUTION_RELATIONS = {"exactMatch", "broadMatch", "narrowMatch"}
+# How the resolution ended (D52), mirroring atlas.platforms' SYSTEM_RESOLUTION_STATUSES, each unresolved status
+# with the caveat code that states its reason beside it.
+RESOLUTION_STATUS_REASONS = {
+    "resolved": None,
+    "unknown": "system-unknown",
+    "ambiguous": "system-ambiguous",
+    "unanimous": "system-unanimous",
+    "conflict": "system-pairs-conflict",
+}
+# The statuses that list the systems the asked pairs named alike (D65 b), and the one whose answer is the
+# answer every one of them gives, whose entries name no system (D62, D65 e).
+CANDIDATE_STATUSES = {"ambiguous", "unanimous"}
+SHARED_STATUS = "unanimous"
+UNRESOLVED_SYSTEM_CODES = {code for code in RESOLUTION_STATUS_REASONS.values() if code is not None}
 KNOWN_PLATFORM_TAG_SOURCES = {"catalogue", "vocabulary"}
 # The roots question (issue #612) is answered by two arrangements alone. Its
 # entries come in one fixed order, and the vocabularies mirror
@@ -297,7 +372,7 @@ PATCH_CONTINUATIONS = 9
 # that the tree is undivided.
 KNOWN_KEYINGS = {"game-id", "serial", "title-id", "rom-name", "pack", "title"}
 FILE_SET_FIELDS = {"state", "files", "complete", "groups"}
-FILE_GROUP_FIELDS = {"dir", "files", "granularity", "role", "size_fixed", "unit"}
+FILE_GROUP_FIELDS = {"dir", "files", "granularity", "role", "size_fixed", "slots", "unit"}
 # The statement that a group's folder, or named files in it, are one game's own
 # save (atlas.placement.SaveUnitStatement): its fields and its four kinds.
 SAVE_UNIT_FIELDS = {"kind", "members", "archive_folder", "prefix", "archive_roots"}
@@ -313,7 +388,7 @@ KNOWN_FILE_MEMBERSHIP_LIMITS = {"other-games-loaded", "maker-code-not-compared"}
 # them at once, and a firmware core carries the position of the catalogue row it was
 # built from under the same name.
 DECLARED_INDEX = "declared_index"
-FIRMWARE_FIELDS = {"root", "hash_checked", "cores", "unclaimed", "caveats"}
+FIRMWARE_FIELDS = {"root", "hash_checked", "cores", "unclaimed", "caveats", "resolution"}
 FIRMWARE_CORE_FIELDS = {
     "core_so",
     "emulator",
@@ -405,7 +480,11 @@ KNOWN_DECLARATION_STATES = {"read", "unreadable", "absent", "unsupported", "pack
 # by whichever side an inequality left it on.
 JUDGED_DECLARATIONS = {"read", "packaged"}
 UNJUDGED_DECLARATIONS = {"unreadable", "absent", "unsupported"}
-KNOWN_SYSTEM_SOURCES = {"override", "systemname", "slug", "none", "card"}
+KNOWN_SYSTEM_SOURCES = {"override", "systemname", "core", "none", "card"}
+# The sentinel a requirement's system carries where nothing names the core's
+# system: a statement about the core, not a system, so it is the one bare
+# string a system field may hold (#784 D49).
+UNKNOWN_SYSTEM = "_unknown"
 # What is recorded about the SYSTEM behind a core, and therefore world
 # knowledge rather than a reading of the fixture. `null` is the fifth state
 # beside these four, and it means nothing is recorded — never "nothing is
@@ -629,6 +708,9 @@ KNOWN_CAVEAT_CODES = {
     "file-names-unestablished",
     "file-membership-by-header",
     "file-set-across-systems",
+    "save-record-ambiguous",
+    "save-record-partial",
+    "save-record-unrecorded",
     "file-set-claims-merged",
     "file-set-directories-unread",
     "file-set-spans-roots",
@@ -689,7 +771,9 @@ KNOWN_CAVEAT_CODES = {
     "firmware-installer-download",
     "firmware-content-unidentified",
     "system-unknown",
-    "system-not-in-catalogue",
+    "system-ambiguous",
+    "system-unanimous",
+    "system-pairs-conflict",
     "rom-path-undeclared",
     "rom-path-unresolved",
     "frontend-settings-unreadable",
@@ -740,6 +824,11 @@ KNOWN_CAVEAT_CODES = {
     "savestate-inside-image",
     "savestate-support-machine-dependent",
     "save-writes-discarded",
+    "save-format-build-unconfirmed",
+    "save-format-unrecorded",
+    "save-answer-unresolved",
+    "entry-label-unknown",
+    "save-part-unestablished",
     "save-files-compressed",
     "redirect-outranked",
     "save-files-shared-with-core",
@@ -804,7 +893,15 @@ KNOWN_CAVEAT_CODES = {
     "boot-disc-dir-configured",
     "boot-disc-dir-unresolved",
     "entry-takes-no-directory",
+    "entry-directory-unread",
+    "entry-directory-holds",
+    "frontend-name-unscanned",
     "platform-unmapped",
+    "platform-source-unknown",
+    "platform-excluded",
+    "platform-version-unapplied",
+    "platform-parts-unestablished",
+    "platform-source-version-differs",
     "platform-unknown",
     "platform-scraping-ignored",
     # An installation's health findings are caveats with their own stable
@@ -819,11 +916,15 @@ KNOWN_CAVEAT_CODES = {
 # different thing to a client — nothing declares firmware, nothing declared
 # became a requirement, what is declared could not be established, the
 # identifier is unknown here, the named core is absent — and none of them may
-# be read as "nothing needed".
+# be read as "nothing needed". An answer whose asked pairs named no single
+# system has no cores because no system was named, which the ambiguous and
+# conflict codes state (#784 D44).
 NOTHING_READ_CODES = {
     "no-firmware-declaration",
     "firmware-declaration-unknown",
     "system-unknown",
+    "system-ambiguous",
+    "system-pairs-conflict",
     "core-not-installed",
     "core-file-foreign",
 }
@@ -852,6 +953,7 @@ KNOWN_UNRESOLVED_CODES = {
     "slot-device-uninterpreted",
     "not-set-up",
     "appimage-ambiguous",
+    "system-ambiguous",
 }
 
 
@@ -909,18 +1011,22 @@ def _validate_query(name: str, query: Any, family: str = "savefile_query") -> No
     fields = QUERY_FAMILY_FIELDS[family]
     if not keys or not keys <= fields:
         fail(f"{name}: input.{family} keys must be a non-empty subset of {sorted(fields)}")
-    for key in keys:
+    for key in keys - {"system"}:
         if not isinstance(query[key], str) or not query[key]:
             fail(f"{name}: input.{family}.{key} must be a non-empty string")
+    if "system" in query:
+        _validate_system_argument(f"{name}: input.{family}.system", query["system"])
     _validate_cwd(name, family, query)
     _validate_appendconfig(name, family, query)
     _validate_handle_selector(name, family, query)
 
 
 def _validate_firmware_query_fields(name: str, query: Any) -> None:
-    for key in ("installation", "kind", "core_so", "system", "cwd", "content_path"):
+    for key in ("installation", "kind", "core_so", "cwd", "content_path"):
         if key in query and (not isinstance(query[key], str) or not query[key]):
             fail(f"{name}: input.firmware_query.{key} must be a non-empty string")
+    if "system" in query:
+        _validate_system_argument(f"{name}: input.firmware_query.system", query["system"])
     if "verify" in query and not isinstance(query["verify"], bool):
         fail(f"{name}: input.firmware_query.verify must be a boolean")
     _validate_cwd(name, "firmware_query", query)
@@ -975,7 +1081,8 @@ def _validate_entry_query(name: str, query: Any, family: str = "entry_savefile_q
         named = [key for key in ("label", "content_path", "cwd", APPENDCONFIG, "installation") if key in fields]
         optional = "/".join(f"'{field}'" for field in named)
         fail(f"{name}: input.{family} must carry 'system' plus optional {optional}")
-    for key in keys:
+    _validate_system_argument(f"{name}: input.{family}.system", query["system"])
+    for key in keys - {"system"}:
         if not isinstance(query[key], str) or not query[key]:
             fail(f"{name}: input.{family}.{key} must be a non-empty string")
     _validate_cwd(name, family, query)
@@ -992,7 +1099,8 @@ def _validate_catalogue_query(name: str, query: Any) -> None:
             f"{name}: input.catalogue_query must carry 'system' plus optional "
             "'content_path'/'installation'"
         )
-    for key in keys:
+    _validate_system_argument(f"{name}: input.catalogue_query.system", query["system"])
+    for key in keys - {"system"}:
         if not isinstance(query[key], str) or not query[key]:
             fail(f"{name}: input.catalogue_query.{key} must be a non-empty string")
     _validate_handle_selector(name, "catalogue_query", query)
@@ -1007,8 +1115,7 @@ def _validate_rom_location_query(name: str, query: Any) -> None:
             f"{name}: input.rom_location_query must carry 'system' plus optional "
             f"{sorted(fields - {'system'})}"
         )
-    if not isinstance(query["system"], str) or not query["system"]:
-        fail(f"{name}: input.rom_location_query.system must be a non-empty string")
+    _validate_system_argument(f"{name}: input.rom_location_query.system", query["system"])
     _validate_handle_selector(name, "rom_location_query", query)
 
 
@@ -1045,7 +1152,8 @@ def _validate_launch_command_query(name: str, query: Any) -> None:
             f"{name}: input.launch_command_query must carry 'system' and 'content_path' plus "
             "optional 'label' and 'installation'"
         )
-    for key in keys:
+    _validate_system_argument(f"{name}: input.launch_command_query.system", query["system"])
+    for key in keys - {"system"}:
         if not isinstance(query[key], str) or not query[key]:
             fail(f"{name}: input.launch_command_query.{key} must be a non-empty string")
     if not query["content_path"].startswith("/"):
@@ -1061,7 +1169,8 @@ def _validate_extra_content_query(name: str, query: Any) -> None:
     keys = set(query)
     if "system" not in keys or not keys <= QUERY_FAMILY_FIELDS["extra_content_query"]:
         fail(f"{name}: input.extra_content_query must carry 'system' plus optional 'label', 'content_path' and 'installation'")
-    for key in keys:
+    _validate_system_argument(f"{name}: input.extra_content_query.system", query["system"])
+    for key in keys - {"system"}:
         if not isinstance(query[key], str) or not query[key]:
             fail(f"{name}: input.extra_content_query.{key} must be a non-empty string")
     if "content_path" in query and not query["content_path"].startswith("/"):
@@ -1080,7 +1189,8 @@ def _validate_package_install_query(name: str, query: Any) -> None:
             f"{name}: input.package_install_query must carry 'system' and 'content_path' plus optional 'label' "
             "and 'installation'"
         )
-    for key in keys:
+    _validate_system_argument(f"{name}: input.package_install_query.system", query["system"])
+    for key in keys - {"system"}:
         if not isinstance(query[key], str) or not query[key]:
             fail(f"{name}: input.package_install_query.{key} must be a non-empty string")
     if not query["content_path"].startswith("/"):
@@ -1088,10 +1198,32 @@ def _validate_package_install_query(name: str, query: Any) -> None:
     _validate_handle_selector(name, "package_install_query", query)
 
 
+def _validate_save_portability_query(name: str, query: Any) -> None:
+    # The system and the two labels are the question's subject; the rest are
+    # the save question's own arguments, held to its rules.
+    if not isinstance(query, dict):
+        fail(f"{name}: input.save_portability_query must be an object")
+    keys = set(query)
+    if not {"system", "source", "target"} <= keys or not keys <= QUERY_FAMILY_FIELDS["save_portability_query"]:
+        fail(
+            f"{name}: input.save_portability_query must carry 'system', 'source' and 'target' plus "
+            "optional 'content_path', 'cwd', 'appendconfig' and 'installation'"
+        )
+    _validate_system_argument(f"{name}: input.save_portability_query.system", query["system"])
+    for key in keys - {"system"}:
+        if not isinstance(query[key], str) or not query[key]:
+            fail(f"{name}: input.save_portability_query.{key} must be a non-empty string")
+    if query["source"] == query["target"]:
+        fail(f"{name}: input.save_portability_query names one entry twice, which the library refuses at the call")
+    _validate_cwd(name, "save_portability_query", query)
+    _validate_appendconfig(name, "save_portability_query", query)
+    _validate_handle_selector(name, "save_portability_query", query)
+
+
 def _validate_launchable_query(name: str, query: Any) -> None:
-    # Both halves are the question's subject: a verdict without a file has
-    # nothing to derive an extension from, and one without a system has no
-    # accept-list to judge it by.
+    # Both halves are the question's subject: a verdict without a path has
+    # nothing to hand the emulator, and one without a system has no entry
+    # to judge.
     if not isinstance(query, dict):
         fail(f"{name}: input.launchable_query must be an object")
     keys = set(query)
@@ -1100,7 +1232,8 @@ def _validate_launchable_query(name: str, query: Any) -> None:
             f"{name}: input.launchable_query must carry 'system' and 'content_path' plus "
             "optional 'label' and 'installation'"
         )
-    for key in keys:
+    _validate_system_argument(f"{name}: input.launchable_query.system", query["system"])
+    for key in keys - {"system"}:
         if not isinstance(query[key], str) or not query[key]:
             fail(f"{name}: input.launchable_query.{key} must be a non-empty string")
     _validate_handle_selector(name, "launchable_query", query)
@@ -1115,14 +1248,19 @@ def _validate_platform_systems_query(name: str, query: Any) -> None:
             f"{name}: input.platform_systems_query must carry 'vocabulary' and 'value' plus "
             "optional 'installation'"
         )
-    if query["vocabulary"] not in KNOWN_PLATFORM_VOCABULARIES:
-        fail(
-            f"{name}: input.platform_systems_query.vocabulary must be one of "
-            f"{sorted(KNOWN_PLATFORM_VOCABULARIES)}"
-        )
+    # Any source may be asked: one the table does not hold answers unknown.
+    if not isinstance(query["vocabulary"], str) or not query["vocabulary"]:
+        fail(f"{name}: input.platform_systems_query.vocabulary must be a non-empty string")
     if not isinstance(query["value"], str) or not query["value"]:
         fail(f"{name}: input.platform_systems_query.value must be a non-empty string")
     _validate_handle_selector(name, "platform_systems_query", query)
+
+
+def _validate_platform_pairs_query(name: str, query: Any) -> None:
+    if not isinstance(query, dict) or not {"pairs"} <= set(query) <= QUERY_FAMILY_FIELDS["platform_pairs_query"]:
+        fail(f"{name}: input.platform_pairs_query must carry 'pairs' plus optional 'installation'")
+    _validate_pairs(f"{name}: input.platform_pairs_query", query["pairs"])
+    _validate_handle_selector(name, "platform_pairs_query", query)
 
 
 def _validate_platform_ids_query(name: str, query: Any) -> None:
@@ -1130,8 +1268,7 @@ def _validate_platform_ids_query(name: str, query: Any) -> None:
         fail(
             f"{name}: input.platform_ids_query must carry 'system' plus optional 'installation'"
         )
-    if not isinstance(query["system"], str) or not query["system"]:
-        fail(f"{name}: input.platform_ids_query.system must be a non-empty string")
+    _validate_system_argument(f"{name}: input.platform_ids_query.system", query["system"])
     _validate_handle_selector(name, "platform_ids_query", query)
 
 
@@ -1167,7 +1304,9 @@ def _validate_aggregate_query(name: str, query: Any) -> None:
             f"{name}: input.aggregate_query takes no 'installation' — the aggregate asks every "
             "detected handle; use the query family of a single question to name one"
         )
-    for key in set(query):
+    if "system" in query:
+        _validate_system_argument(f"{name}: input.aggregate_query.system", query["system"])
+    for key in set(query) - {"system"}:
         if not isinstance(query[key], str) or not query[key]:
             fail(f"{name}: input.aggregate_query.{key} must be a non-empty string")
     _validate_aggregate_question(name, query)
@@ -1376,11 +1515,13 @@ _OWN_QUERY_VALIDATORS = {
     "launch_command_query": _validate_launch_command_query,
     "extra_content_query": _validate_extra_content_query,
     "package_install_query": _validate_package_install_query,
+    "save_portability_query": _validate_save_portability_query,
     "rom_location_query": _validate_rom_location_query,
     "rom_locations_query": _validate_rom_locations_query,
     "firmware_query": _validate_firmware_query,
     "identify_query": _validate_identify_query,
     "platform_systems_query": _validate_platform_systems_query,
+    "platform_pairs_query": _validate_platform_pairs_query,
     "platform_ids_query": _validate_platform_ids_query,
     "roots_query": _validate_roots_query,
 }
@@ -1586,7 +1727,10 @@ def _validate_ps2_bios_header_spec(name: str, path: str, spec: Any) -> None:
 # where the file is an ISO, and the category the PARAM.SFO loader keeps, which
 # only a file opening with the PARAM.SFO magic can carry and only one of the
 # loader's own (PSF.cpp:274 at RPCS3 d5213de6).
-PS3_FILE_FIELDS = {"magic", "iso", "category"}
+PS3_FILE_FIELDS = {"magic", "iso", "category", "savestate"}
+# The eight bytes an uncompressed RPCS3 savestate opens with (savestate_utils.cpp:189).
+PS3_SAVESTATE_MAGIC = "RPCS3SAV"
+PS3_SAVESTATE_LEADING = PS3_SAVESTATE_MAGIC[:4]
 PS3_ISO_FIELDS = {"regions", "watermark"}
 PS3_ISO_OPTIONAL = {"blocks"}
 PS3_ISO_BLOCKS = {"clear", "encrypted", "none"}
@@ -1921,7 +2065,7 @@ def _validate_input_ps3_files(name: str, declared: Any, files: Any) -> None:
 
 def _validate_ps3_file_spec(name: str, path: str, spec: Any) -> None:
     if not isinstance(spec, dict) or "magic" not in spec or not set(spec) <= PS3_FILE_FIELDS:
-        fail(f"{name}: ps3 file {path!r} must be an object with magic and optionally iso and category")
+        fail(f"{name}: ps3 file {path!r} must be an object with magic and optionally iso, category and savestate")
     magic, category = spec["magic"], spec.get("category", "")
     if not isinstance(magic, str) or len(magic) > 4 or any(ord(char) > 0xFF for char in magic):
         fail(f"{name}: ps3 file {path!r} magic must be at most four one-byte characters (latin-1)")
@@ -1932,6 +2076,11 @@ def _validate_ps3_file_spec(name: str, path: str, spec: Any) -> None:
             f"{name}: ps3 file {path!r} states a category only beside the PARAM.SFO magic, and only one "
             "the loader keeps"
         )
+    savestate = spec.get("savestate", False)
+    if not isinstance(savestate, bool):
+        fail(f"{name}: ps3 file {path!r} savestate must be true or false")
+    if savestate and magic != PS3_SAVESTATE_LEADING:
+        fail(f"{name}: ps3 file {path!r} states a savestate only beside the magic {PS3_SAVESTATE_LEADING!r}")
     _validate_ps3_iso(name, path, spec.get("iso"))
 
 
@@ -2371,13 +2520,17 @@ def _data_words(value: Any) -> list[str]:
 # select it, and the card-image index options a Beetle PSX card refuses on,
 # which map an option key to the value read for it. Three are the BIOS search's
 # listing, which says one thing about each of several files, keyed by the path
-# it is about.
+# it is about. One is a save part's verdict per cartridge kind, keyed by the
+# kind (#577 D15). One is the pinned version of each project a platform
+# table column is read from, keyed by the project (#784 D42).
 OBJECT_VALUED_KEYS = {
+    ("platform-source-version-differs", "pins"),
     ("per-game-alternative-emulator", "emulators"),
     ("core-mode-unestablished", "options"),
     ("firmware-search-candidates", "readings"),
     ("firmware-search-candidates", "images"),
     ("firmware-search-candidates", "image_regions"),
+    ("save-part-unestablished", "cartridges"),
 }
 
 
@@ -2413,6 +2566,17 @@ def _validate_file_set(name: str, file_set: Any) -> None:
     _validate_file_groups(name, file_set)
 
 
+def _validate_group_slots(name: str, slots: Any) -> None:
+    """A group's slots: a list of distinct words, empty where the emulator keeps no slots (#577 D23), or null where
+    which slots read the group is not established (#577 D24)."""
+    if slots is not None and (
+        not isinstance(slots, list)
+        or not all(isinstance(slot, str) and slot for slot in slots)
+        or len(set(slots)) != len(slots)
+    ):
+        fail(f"{name}: file group slots must be a list of distinct non-empty strings, or null")
+
+
 def _validate_one_file_group(name: str, group: Any) -> None:
     """One group's own shape — its directory, its names, and its two words."""
     _require_exact(name, group, FILE_GROUP_FIELDS, "file_set.groups[]")
@@ -2432,6 +2596,7 @@ def _validate_one_file_group(name: str, group: Any) -> None:
         fail(f"{name}: file group granularity must be one of {sorted(KNOWN_GRANULARITIES)}")
     if group["role"] not in KNOWN_ROLES:
         fail(f"{name}: file group role must be one of {sorted(KNOWN_ROLES)}")
+    _validate_group_slots(name, group["slots"])
     if group["size_fixed"] is not None and not isinstance(group["size_fixed"], bool):
         # null is "not established", never a third spelling of false.
         fail(f"{name}: file group size_fixed must be true, false or null")
@@ -2915,9 +3080,11 @@ def _validate_requirement_fields(
     name: str, entry: Any, fields: set[str] = FIRMWARE_REQUIREMENT_FIELDS
 ) -> None:
     _require_exact(name, entry, fields, "each firmware requirement")
-    for key in ("system", "file_name", "path", "declared"):
+    for key in ("file_name", "path", "declared"):
         if not isinstance(entry[key], str) or not entry[key]:
             fail(f"{name}: firmware requirement {key} must be a non-empty string")
+    if entry["system"] != UNKNOWN_SYSTEM:
+        _validate_system_pair(f"{name}: firmware requirement system", entry["system"])
     # core_so is null exactly for a card-declared requirement: a standalone
     # emulator has no .so, and inventing one would collide with the real
     # namespace.
@@ -2931,8 +3098,8 @@ def _validate_requirement_fields(
         fail(f"{name}: firmware requirement system_source must be one of {sorted(KNOWN_SYSTEM_SOURCES)}")
     if entry["declared_kind"] not in KNOWN_DECLARED_KINDS:
         fail(f"{name}: firmware requirement declared_kind must be one of {sorted(KNOWN_DECLARED_KINDS)}")
-    if entry["system_source"] == "none" and entry["system"] != "_unknown":
-        fail(f"{name}: with no source for the system the slug must be '_unknown'")
+    if (entry["system_source"] == "none") != (entry["system"] == UNKNOWN_SYSTEM):
+        fail(f"{name}: a requirement's system is {UNKNOWN_SYSTEM!r} exactly where nothing names it")
 
 
 def _validate_requirement_path(
@@ -3539,7 +3706,7 @@ def _needing_system_is_on_the_wire(core: Any) -> bool:
     """
     if core["system_firmware"] != "cannot-run-without-firmware":
         return True
-    return len({image["system"] for image in _declared_images(core)}) <= 1
+    return len({_system_identity(image["system"]) for image in _declared_images(core)}) <= 1
 
 
 def _declaration_verdict(core: Any) -> bool | None:
@@ -3728,8 +3895,8 @@ def _validate_unclaimed(
     if not isinstance(known_as, list) or not all(isinstance(n, str) and n for n in known_as):
         fail(f"{name}: unclaimed known_as must be a list of non-empty names")
     _validate_concerns(name, entry["concerns"])
-    if not isinstance(entry["console"], (str, type(None))) or entry["console"] == "":
-        fail(f"{name}: an unclaimed file's console must be a non-empty system id or null")
+    if entry["console"] is not None:
+        _validate_system_pair(f"{name}: an unclaimed file's console", entry["console"])
     if identity is None:
         _validate_unidentified(name, entry)
     else:
@@ -3827,9 +3994,12 @@ def _validate_firmware_coverage(name: str, firmware: Any, cores: Any) -> None:
             )
 
 
-def _validate_firmware(name: str, firmware: Any, *, for_content: bool = False) -> None:
-    """A firmware answer; *for_content* says the question named the game's content (``firmware_query.content_path``)."""
+def _validate_firmware(name: str, firmware: Any, *, for_content: bool = False, asked: bool = True) -> None:
+    """A firmware answer; *for_content* says the question named the game's content (``firmware_query.content_path``),
+    *asked* that it was the question about a system (``firmware_query.kind`` is ``system``).
+    """
     _require_exact(name, firmware, FIRMWARE_FIELDS, "firmware")
+    _validate_resolution(f"{name}: expected.firmware", firmware, asked=asked)
     root = firmware["root"]
     if root is not None and (not isinstance(root, str) or not root):
         fail(f"{name}: firmware.root must be null or a non-empty string")
@@ -3967,7 +4137,14 @@ def _validate_emulator_identity(name: str, entry: Any, subject: str) -> None:
         )
 
 
-def _validate_emulator(name: str, entry: Any) -> None:
+def _shared(answer: dict[str, Any]) -> bool:
+    """Whether *answer* is the one several named systems give alike — its resolution ``unanimous`` (D62)."""
+    resolution = answer.get("resolution")
+    return isinstance(resolution, dict) and resolution.get("status") == SHARED_STATUS
+
+
+def _validate_emulator(name: str, entry: Any, shared: bool = False) -> None:
+    """One catalogue entry; *shared* says it is an entry of a shared answer, which names no system (D65 e)."""
     _require_exact(name, entry, EMULATOR_FIELDS, "each emulator")
     if not isinstance(entry["label"], str) or not entry["label"]:
         fail(f"{name}: emulator label must be a non-empty string")
@@ -3981,8 +4158,10 @@ def _validate_emulator(name: str, entry: Any) -> None:
     if selection is not None and not isinstance(selection, str):
         fail(f"{name}: emulator selection must be null or a string")
     _validate_declared_index(name, entry, "emulator")
-    if not isinstance(entry["system"], str) or not entry["system"]:
-        fail(f"{name}: emulator system must be a non-empty string")
+    if shared != (entry["system"] is None):
+        fail(f"{name}: an emulator names no system exactly in an answer whose resolution is unanimous")
+    if entry["system"] is not None:
+        _validate_system_pair(f"{name}: emulator system", entry["system"])
     _validate_caveats(name, entry["caveats"])
     _validate_launch(name, entry)
 
@@ -4054,9 +4233,10 @@ def _validate_rom_location(name: str, placement: Any, label: str = "expected.rom
     *label* is where the placement sits, for the complaint: the per-system
     question's block, or one entry of the every-system one.
     """
-    fields = {"dir", "physical_dir", "extensions", "caveats"}
+    fields = {"dir", "physical_dir", "extensions", "caveats", "resolution"}
     if not isinstance(placement, dict) or set(placement) != fields:
         fail(f"{name}: {label} must carry exactly {sorted(fields)}")
+    _validate_resolution(f"{name}: {label}", placement)
     _validate_rom_location_dirs(name, placement, label)
     if not isinstance(placement["extensions"], list) or not all(
         isinstance(e, str) and e for e in placement["extensions"]
@@ -4088,13 +4268,15 @@ def _validate_rom_locations(name: str, answer: Any) -> None:
     _require_exact(name, answer, {"placements", "caveats"}, "expected.rom_locations")
     if not isinstance(answer["placements"], list):
         fail(f"{name}: expected.rom_locations.placements must be a list")
-    systems: list[str] = []
+    systems: list[tuple[str, str]] = []
     for entry in answer["placements"]:
         _require_exact(name, entry, {"system", "placement"}, "each expected.rom_locations entry")
-        if not isinstance(entry["system"], str) or not entry["system"]:
-            fail(f"{name}: expected.rom_locations entries name their system as a non-empty string")
-        _validate_rom_location(name, entry["placement"], f"expected.rom_locations[{entry['system']}]")
-        systems.append(entry["system"])
+        _validate_system_pair(f"{name}: an expected.rom_locations entry's system", entry["system"])
+        system = (entry["system"]["source"], entry["system"]["key"])
+        _validate_rom_location(name, entry["placement"], f"expected.rom_locations[{system}]")
+        if entry["placement"]["resolution"]["system"] != entry["system"]:
+            fail(f"{name}: expected.rom_locations[{system}] is resolved to another system")
+        systems.append(system)
     if len(set(systems)) != len(systems):
         fail(f"{name}: expected.rom_locations names a system more than once")
     _validate_caveats(name, answer["caveats"])
@@ -4139,12 +4321,13 @@ def _validate_declared_indexes(name: str, entries: list[Any], *, derived: bool) 
 
 def _validate_catalogue(name: str, catalogue: Any) -> None:
     """A catalogue answer: the entries, and why there are none when there are none."""
-    if not isinstance(catalogue, dict) or set(catalogue) != {"entries", "caveats"}:
-        fail(f"{name}: expected.catalogue must be {{'entries': [...], 'caveats': [...]}}")
+    if not isinstance(catalogue, dict) or set(catalogue) != {"entries", "caveats", "resolution"}:
+        fail(f"{name}: expected.catalogue must be {{'entries': [...], 'caveats': [...], 'resolution': ...}}")
+    _validate_resolution(f"{name}: expected.catalogue", catalogue)
     if not isinstance(catalogue["entries"], list):
         fail(f"{name}: expected.catalogue.entries must be a list")
     for entry in catalogue["entries"]:
-        _validate_emulator(name, entry)
+        _validate_emulator(name, entry, _shared(catalogue))
     _validate_caveats(name, catalogue["caveats"])
     unread = _no_catalogue_codes_in(catalogue["caveats"])
     # A derived answer is the one legal pairing (issue #133): the entries come
@@ -4156,60 +4339,199 @@ def _validate_catalogue(name: str, catalogue: Any) -> None:
     _validate_declared_indexes(name, catalogue["entries"], derived=derived)
 
 
-def _validate_platform_systems(name: str, answer: Any) -> None:
-    """A forward platform answer: resolved platforms or system, matches with status and provenance."""
-    fields = {"vocabulary", "value", "platforms", "systems", "matches", "caveats"}
+def _validate_platform_systems(name: str, answer: Any, label: str = "systems_for_platform") -> None:
+    """A forward platform answer: the projected translation, matches with status and provenance."""
+    # The asked pairs are read from translation.pairs, never echoed beside it (#784 D41).
+    fields = {"translation", "matches", "caveats"}
     if not isinstance(answer, dict) or set(answer) != fields:
-        fail(f"{name}: expected.systems_for_platform must carry exactly {sorted(fields)}")
-    if answer["vocabulary"] not in KNOWN_PLATFORM_VOCABULARIES:
-        fail(
-            f"{name}: expected.systems_for_platform.vocabulary must be one of "
-            f"{sorted(KNOWN_PLATFORM_VOCABULARIES)}"
-        )
-    if not isinstance(answer["value"], str) or not answer["value"]:
-        fail(f"{name}: expected.systems_for_platform.value must be a non-empty string")
-    for field in ("platforms", "systems"):
-        if not isinstance(answer[field], list) or not all(
-            isinstance(p, str) and p for p in answer[field]
-        ):
-            fail(f"{name}: expected.systems_for_platform.{field} must be a list of non-empty strings")
+        fail(f"{name}: expected.{label} must carry exactly {sorted(fields)}")
+    validate_translation_projection(f"{name}: expected.{label}.translation", answer["translation"])
     if not isinstance(answer["matches"], list):
-        fail(f"{name}: expected.systems_for_platform.matches must be a list")
+        fail(f"{name}: expected.{label}.matches must be a list")
     for match in answer["matches"]:
         _validate_platform_match(name, match)
     _validate_caveats(name, answer["caveats"])
-    _validate_platform_resolution(name, answer)
+    _validate_lifted(f"{name}: expected.{label}", answer)
+    if answer["translation"]["intersection_status"] != "agreed" and answer["matches"]:
+        fail(f"{name}: expected.{label} matches nothing unless the pairs agree on a system")
+    _validate_platform_match_reasons(name, answer, label)
 
 
-def _validate_platform_resolution(name: str, answer: dict[str, Any]) -> None:
-    """The id resolves one way or states platform-unmapped — and a named system bounds the matches.
-
-    The per-system table wins over the crosswalk, so ``systems`` and
-    ``platforms`` are never both filled; one id stands for one system, so
-    ``systems`` holds at most one; and a system named outright is the only
-    system that can match.
-    """
-    platforms, systems = answer["platforms"], answer["systems"]
-    if platforms and systems:
-        fail(f"{name}: expected.systems_for_platform resolves platforms or systems, never both")
-    if len(systems) > 1:
-        fail(f"{name}: expected.systems_for_platform.systems names one system at most")
-    unmapped = any(c["code"] == "platform-unmapped" for c in answer["caveats"])
-    if bool(platforms or systems) == unmapped:
+def _validate_lifted(where: str, answer: dict[str, Any]) -> None:
+    """The outer answer states why a pair is unknown, and that pairs meet only through parts or overlaps, exactly as
+    the translation does — lifted, never restated."""
+    inner = [c for c in answer["translation"]["caveats"] if c["code"] in PLATFORM_LIFTED_CODES]
+    outer = [c for c in answer["caveats"] if c["code"] in PLATFORM_LIFTED_CODES]
+    if inner != outer:
         fail(
-            f"{name}: expected.systems_for_platform must resolve platforms or a system, or state "
-            "platform-unmapped — exactly one of the two"
+            f"{where} states the translation's own caveat for every unknown pair and for pairs meeting "
+            "through parts or overlaps, and no other"
         )
-    if systems and any(m["system"] not in systems for m in answer["matches"]):
-        fail(f"{name}: expected.systems_for_platform matches a system its systems field does not name")
+
+
+def _validate_platform_match_reasons(name: str, answer: dict[str, Any], label: str) -> None:
+    """Each match is a system the translation names, or a declared system carrying an exact platform tag of it."""
+    intersection = answer["translation"]["intersection"]
+    # A match is named as a pair, so its source says which column of the intersection names it.
+    named = {(s["source"], k["key"]) for s in intersection for k in s["keys"]}
+    exact = {
+        k["key"] for s in intersection if s["source"] == "esde-platform" for k in s["keys"] if k["relation"] == "exactMatch"
+    }
+    for match in answer["matches"]:
+        if _system_identity(match["system"]) in named:
+            continue
+        if match["status"] == "declared" and exact & set(match["platforms"]):
+            continue
+        fail(
+            f"{name}: expected.{label} matches {match['system']!r}, which the translation does not name "
+            "and which is no declared system carrying an exact platform tag of it"
+        )
+
+
+def _validate_projected_source(where: str, entry: Any) -> None:
+    if not isinstance(entry, dict) or set(entry) != {"source", "status", "keys"}:
+        fail(f"{where}: each entry carries exactly source, status and keys")
+    if entry["source"] not in PLATFORM_SOURCES:
+        fail(f"{where}: {entry['source']!r} is not a source of the platform table")
+    if entry["status"] not in {"keys", "none"} or (entry["status"] == "keys") != bool(entry["keys"]):
+        fail(f"{where}.{entry['source']}: status is 'keys' exactly when keys are listed, else 'none'")
+    for key in entry["keys"]:
+        if (
+            not isinstance(key, dict)
+            or set(key) != {"key", "relation"}
+            or not isinstance(key["key"], str)
+            or key["relation"] not in KNOWN_PLATFORM_RELATIONS
+        ):
+            fail(
+                f"{where}.{entry['source']}: each key is {{key, relation}}, relation one of "
+                f"{sorted(KNOWN_PLATFORM_RELATIONS)}"
+            )
+
+
+def _validate_projected_sources(where: str, sources: Any, *, every: bool) -> None:
+    """Per source its status and keys — every source of the table, in its order, when *every*."""
+    if not isinstance(sources, list):
+        fail(f"{where} must be a list of {{source, status, keys}}")
+    for entry in sources:
+        _validate_projected_source(where, entry)
+    if every and [entry["source"] for entry in sources] != PLATFORM_SOURCES:
+        fail(f"{where} must list every source of the table, in table order")
+
+
+def _validate_projected_pair(where: str, pair: Any) -> None:
+    fields = {"source", "key", "version", "status", "sources"}
+    if not isinstance(pair, dict) or set(pair) != fields:
+        fail(f"{where} must carry exactly {sorted(fields)}")
+    if not isinstance(pair["source"], str) or not isinstance(pair["key"], str):
+        fail(f"{where}: source and key are strings")
+    if pair["version"] is not None and not isinstance(pair["version"], str):
+        fail(f"{where}: version is a string or null")
+    if pair["status"] not in KNOWN_PLATFORM_PAIR_STATUSES:
+        fail(f"{where}: status must be one of {sorted(KNOWN_PLATFORM_PAIR_STATUSES)}")
+    known = pair["status"] == "known"
+    if not known and pair["sources"] != []:
+        fail(f"{where}: an unknown pair carries no sources")
+    if known:
+        _validate_projected_sources(f"{where}.sources", pair["sources"], every=True)
+
+
+def validate_translation_projection(where: str, projection: Any) -> None:
+    """A translation in the projection both vector families assert (vectors/README.md)."""
+    fields = {"table_version", "pairs", "intersection_status", "intersection", "conflict", "caveats"}
+    if not isinstance(projection, dict) or set(projection) != fields:
+        fail(f"{where} must carry exactly {sorted(fields)}")
+    if not isinstance(projection["table_version"], int) or projection["table_version"] < 1:
+        fail(f"{where}.table_version must be a positive integer")
+    if not isinstance(projection["pairs"], list) or not projection["pairs"]:
+        fail(f"{where}.pairs must be a non-empty list")
+    for index, pair in enumerate(projection["pairs"]):
+        _validate_projected_pair(f"{where}.pairs[{index}]", pair)
+    status = projection["intersection_status"]
+    if status not in KNOWN_PLATFORM_INTERSECTION_STATUSES:
+        fail(f"{where}.intersection_status must be one of {sorted(KNOWN_PLATFORM_INTERSECTION_STATUSES)}")
+    agreed = status == "agreed"
+    if not agreed and projection["intersection"] != []:
+        fail(f"{where}: the intersection lists sources exactly when it is agreed")
+    if agreed:
+        _validate_projected_sources(f"{where}.intersection", projection["intersection"], every=True)
+    conflict = projection["conflict"]
+    if not isinstance(conflict, list) or not all(
+        isinstance(p, dict) and set(p) == {"source", "key", "version"} for p in conflict
+    ):
+        fail(f"{where}.conflict must be a list of {{source, key, version}}")
+    if (status == "conflict") != bool(conflict):
+        fail(f"{where}: conflict names pairs exactly when the intersection is a conflict")
+    _validate_caveats(where, projection["caveats"])
+    _validate_pair_caveats(where, projection)
+
+
+def _unknown_pair_caveat(source: str, key: str) -> tuple[str, dict[str, Any]]:
+    """The one caveat an unknown pair states, by its cause (#784 D31, D35): its code and its data."""
+    if source != PLATFORM_FOLDER_SOURCE and source not in PLATFORM_SOURCES:
+        return "platform-source-unknown", {"source": source, "key": key, "sources": PLATFORM_SOURCES}
+    folders = PLATFORM_FOLDER_SOURCES if source == PLATFORM_FOLDER_SOURCE else (source,)
+    reasons = [PLATFORM_EXCLUDED[(f, key)] for f in folders if (f, key) in PLATFORM_EXCLUDED]
+    if reasons:
+        return "platform-excluded", {"source": source, "key": key, "reason": reasons[0]}
+    return "platform-unmapped", {"source": source, "key": key}
+
+
+def _validate_pair_caveats(where: str, projection: dict[str, Any]) -> None:
+    """Each unknown pair states its cause once, and a version on a bare folder pair says it was not applied."""
+    expected = []
+    unapplied = []
+    for pair in projection["pairs"]:
+        if pair["status"] == "unknown":
+            code, data = _unknown_pair_caveat(pair["source"], pair["key"])
+            expected.append({"code": code, "data": data})
+        if pair["source"] == PLATFORM_FOLDER_SOURCE and pair["version"] is not None:
+            unapplied.append(
+                {"code": "platform-version-unapplied", "data": {k: pair[k] for k in ("source", "key", "version")}}
+            )
+    stated = [c for c in projection["caveats"] if c["code"] in PLATFORM_UNKNOWN_PAIR_CODES]
+    if stated != expected:
+        fail(f"{where}: every unknown pair states the one caveat of its cause, in pair order: {expected}")
+    if [c for c in projection["caveats"] if c["code"] == "platform-version-unapplied"] != unapplied:
+        fail(f"{where}: a version on a bare folder pair is stated as not applied, and only there: {unapplied}")
+    _validate_parts_caveat(where, projection)
+
+
+def _validate_parts_caveat(where: str, projection: dict[str, Any]) -> None:
+    """Pairs that share a system only through parts or overlaps of it say so once, naming at least two known pairs
+    in order.
+
+    A pair is the same index in the data's two lists, ``sources`` and ``keys``.
+    """
+    stated = [c for c in projection["caveats"] if c["code"] == PLATFORM_PARTS_UNESTABLISHED]
+    if not stated:
+        return
+    if len(stated) > 1 or projection["intersection_status"] != "agreed":
+        fail(f"{where}: {PLATFORM_PARTS_UNESTABLISHED} is stated once, and only for pairs that agree on a system")
+    data = stated[0]["data"]
+    known = [{"source": p["source"], "key": p["key"]} for p in projection["pairs"] if p["status"] == "known"]
+    named = (
+        [{"source": s, "key": k} for s, k in zip(data["sources"], data["keys"])]
+        if set(data) == {"sources", "keys"} and len(data["sources"]) == len(data["keys"])
+        else []
+    )
+    if len(named) < 2 or not _in_order(named, known):
+        fail(
+            f"{where}: {PLATFORM_PARTS_UNESTABLISHED} names, as {{sources, keys}}, at least two known pairs "
+            "in pair order"
+        )
+
+
+def _in_order(named: list[Any], known: list[dict[str, str]]) -> bool:
+    """*named* is *known* with some pairs left out, none added and none moved."""
+    rest = iter(known)
+    return all(any(pair == candidate for candidate in rest) for pair in named)
 
 
 def _validate_platform_match(name: str, match: Any) -> None:
     fields = {"system", "status", "platforms", "tags_source"}
     if not isinstance(match, dict) or set(match) != fields:
         fail(f"{name}: each systems_for_platform match must carry exactly {sorted(fields)}")
-    if not isinstance(match["system"], str) or not match["system"]:
-        fail(f"{name}: a match's system must be a non-empty string")
+    _validate_system_pair(f"{name}: a match's system", match["system"])
     if match["status"] not in KNOWN_PLATFORM_STATUSES:
         fail(f"{name}: a match's status must be one of {sorted(KNOWN_PLATFORM_STATUSES)}")
     if match["tags_source"] not in KNOWN_PLATFORM_TAG_SOURCES:
@@ -4221,12 +4543,21 @@ def _validate_platform_match(name: str, match: Any) -> None:
 
 
 def _validate_platform_ids(name: str, answer: Any) -> None:
-    """A reverse platform answer: the tags, their identities, and the qualifying status."""
-    fields = {"system", "status", "tags_source", "platforms", "identities", "caveats"}
+    """A reverse platform answer: the tags, the projected translation, and the qualifying status."""
+    fields = {"system", "status", "tags_source", "platforms", "translation", "caveats", "resolution"}
     if not isinstance(answer, dict) or set(answer) != fields:
         fail(f"{name}: expected.platform_ids must carry exactly {sorted(fields)}")
-    if not isinstance(answer["system"], str) or not answer["system"]:
-        fail(f"{name}: expected.platform_ids.system must be a non-empty string")
+    _validate_resolution(f"{name}: expected.platform_ids", answer)
+    if answer["resolution"]["system"] != answer["system"]:
+        fail(f"{name}: expected.platform_ids answers for another system than its resolution names")
+    if answer["system"] is None:
+        # Pairs naming no single system: the asked pairs' translation, and nothing about a system.
+        if answer["status"] is not None or answer["tags_source"] is not None or answer["platforms"]:
+            fail(f"{name}: expected.platform_ids names no system and still states its status or tags")
+        validate_translation_projection(f"{name}: expected.platform_ids.translation", answer["translation"])
+        _validate_caveats(name, answer["caveats"])
+        return
+    _validate_system_pair(f"{name}: expected.platform_ids.system", answer["system"])
     if answer["status"] not in KNOWN_PLATFORM_STATUSES:
         fail(f"{name}: expected.platform_ids.status must be one of {sorted(KNOWN_PLATFORM_STATUSES)}")
     if answer["tags_source"] not in KNOWN_PLATFORM_TAG_SOURCES:
@@ -4238,61 +4569,41 @@ def _validate_platform_ids(name: str, answer: Any) -> None:
         isinstance(p, str) and p for p in answer["platforms"]
     ):
         fail(f"{name}: expected.platform_ids.platforms must be a list of non-empty strings")
-    if not isinstance(answer["identities"], list):
-        fail(f"{name}: expected.platform_ids.identities must be a list")
-    for identity in answer["identities"]:
-        _validate_platform_identity(name, identity)
+    validate_translation_projection(f"{name}: expected.platform_ids.translation", answer["translation"])
     _validate_caveats(name, answer["caveats"])
-
-
-def _validate_igdb_identity(name: str, entry: Any) -> None:
-    if (
-        not isinstance(entry, dict)
-        or set(entry) != {"id", "slug", "name"}
-        or not isinstance(entry["id"], int)
-        or not isinstance(entry["slug"], str)
-        or not isinstance(entry["name"], str)
-    ):
-        fail(f"{name}: each igdb identity must be {{'id': int, 'slug': str, 'name': str}}")
-
-
-def _validate_platform_identity(name: str, identity: Any) -> None:
-    fields = {"platform", "igdb", "libretro", "screenscraper", "thegamesdb"}
-    if not isinstance(identity, dict) or set(identity) != fields:
-        fail(f"{name}: each platform identity must carry exactly {sorted(fields)}")
-    if not isinstance(identity["platform"], str) or not identity["platform"]:
-        fail(f"{name}: an identity's platform must be a non-empty string")
-    if not isinstance(identity["igdb"], list):
-        fail(f"{name}: an identity's igdb must be a list")
-    for entry in identity["igdb"]:
-        _validate_igdb_identity(name, entry)
-    if not isinstance(identity["libretro"], list) or not all(
-        isinstance(n, str) and n for n in identity["libretro"]
-    ):
-        fail(f"{name}: an identity's libretro must be a list of non-empty strings")
-    for key in ("screenscraper", "thegamesdb"):
-        if identity[key] is not None and not isinstance(identity[key], int):
-            fail(f"{name}: an identity's {key} must be an integer or null")
+    _validate_lifted(f"{name}: expected.platform_ids", answer)
 
 
 def _validate_launchable(name: str, answer: Any) -> None:
     """A launchability answer: the verdict, and the couplings only it may state.
 
-    ``entry`` travels with the two verdicts that have one — an emulator named
-    for a file nothing launches would answer a different question, and a
-    launchable verdict without the entry that would run has thrown half its
-    answer away. ``alternatives`` is ``entry-not-accepted``'s remedy alone
-    (and may be empty even there — none established is a legal answer).
-    ``installers`` is ``needs-installation``'s, a list there (empty where
-    nothing here installs the file) and ``null`` on every other verdict.
-    ``boots`` is ``launchable``'s alone, and ``null`` there too wherever the
-    entry's own boot was not read. ``opens`` rides the two verdicts that name
-    an entry, and is ``null`` there too wherever the entry's own open was not
-    read.
+    ``entry`` travels with the three verdicts about the entry that would run
+    — an emulator named for a file nothing launches would answer a different
+    question, and a launchable verdict or a refusal without the entry has
+    thrown half its answer away. ``alternatives`` is ``entry-not-accepted``'s
+    remedy alone (and may be empty even there — none established is a legal
+    answer). ``installers`` is ``needs-installation``'s, a list there (empty
+    where nothing here installs the file) and ``null`` on every other verdict.
+    ``boots`` rides ``launchable`` and ``unestablished`` alone, and is
+    ``null`` there too wherever the entry's own boot was not read. ``opens``
+    rides the three verdicts that name an entry, and is ``null`` there too
+    wherever the entry's own open was not read.
     """
-    fields = {"verdict", "extension", "accepted", "entry", "alternatives", "installers", "boots", "opens", "caveats"}
+    fields = {
+        "verdict",
+        "extension",
+        "accepted",
+        "entry",
+        "alternatives",
+        "installers",
+        "boots",
+        "opens",
+        "caveats",
+        "resolution",
+    }
     if not isinstance(answer, dict) or set(answer) != fields:
         fail(f"{name}: expected.launchable must carry exactly {sorted(fields)}")
+    _validate_resolution(f"{name}: expected.launchable", answer)
     if answer["verdict"] not in KNOWN_LAUNCH_VERDICTS:
         fail(f"{name}: expected.launchable.verdict must be one of {sorted(KNOWN_LAUNCH_VERDICTS)}")
     if not isinstance(answer["extension"], str) or not answer["extension"]:
@@ -4304,26 +4615,34 @@ def _validate_launchable(name: str, answer: Any) -> None:
             fail(f"{name}: expected.launchable.{list_key} must be a list of non-empty strings")
     _validate_boots(name, answer)
     _validate_opens(name, answer)
-    entry_verdicts = {"launchable", "entry-not-accepted"}
-    if (answer["entry"] is not None) != (answer["verdict"] in entry_verdicts):
-        fail(f"{name}: expected.launchable.entry travels with {sorted(entry_verdicts)} alone")
+    _validate_launchable_entry(name, answer)
     if answer["alternatives"] and answer["verdict"] != "entry-not-accepted":
         fail(f"{name}: expected.launchable.alternatives travels with 'entry-not-accepted' alone")
     if answer["entry"] is not None:
-        _validate_emulator(name, answer["entry"])
-    _validate_installers(name, answer["verdict"], answer["installers"])
+        _validate_emulator(name, answer["entry"], _shared(answer))
+    _validate_installers(name, answer["verdict"], answer["installers"], _shared(answer))
     _validate_caveats(name, answer["caveats"])
 
 
+def _validate_launchable_entry(name: str, answer: dict[str, Any]) -> None:
+    """The entry that would run: stated on a take and on a refusal, possible on an unestablished reading, and on
+    no other verdict."""
+    entry_verdicts = {"launchable", "entry-not-accepted", "unestablished"}
+    if answer["entry"] is not None and answer["verdict"] not in entry_verdicts:
+        fail(f"{name}: expected.launchable.entry travels with {sorted(entry_verdicts)} alone")
+    if answer["entry"] is None and answer["verdict"] in ("launchable", "entry-not-accepted"):
+        fail(f"{name}: expected.launchable.entry must be stated on a '{answer['verdict']}' verdict")
+
+
 def _validate_boots(name: str, answer: dict[str, Any]) -> None:
-    """What the judged entry boots: ``null``, or a file beside a disc root or ``null`` — on a launchable verdict
-    about an entry alone, the coupling the answer type holds. Checked before the entry's own coupling, so a boot
-    stated without its entry is named as that."""
+    """What the judged entry boots: ``null``, or a file beside a disc root or ``null`` — on a launchable or an
+    unestablished verdict about an entry alone, the coupling the answer type holds. Checked before the entry's own
+    coupling, so a boot stated without its entry is named as that."""
     boots = answer["boots"]
     if boots is None:
         return
-    if answer["verdict"] != "launchable" or answer["entry"] is None:
-        fail(f"{name}: expected.launchable.boots travels with a 'launchable' verdict about an entry alone")
+    if answer["verdict"] not in ("launchable", "unestablished") or answer["entry"] is None:
+        fail(f"{name}: expected.launchable.boots travels with a 'launchable' or 'unestablished' verdict about an entry")
     _require_exact(name, boots, {"file", "disc_root"}, "expected.launchable.boots")
     if not isinstance(boots["file"], str) or not boots["file"].startswith("/"):
         fail(f"{name}: expected.launchable.boots.file must be an absolute path")
@@ -4340,7 +4659,7 @@ def _validate_opens(name: str, answer: dict[str, Any]) -> None:
     opens = answer["opens"]
     if opens is None:
         return
-    if answer["verdict"] not in ("launchable", "entry-not-accepted") or answer["entry"] is None:
+    if answer["verdict"] not in ("launchable", "entry-not-accepted", "unestablished") or answer["entry"] is None:
         fail(f"{name}: expected.launchable.opens travels with a verdict about an entry alone")
     if not isinstance(opens, list):
         fail(f"{name}: expected.launchable.opens must be a list or null")
@@ -4355,12 +4674,13 @@ def _validate_opens(name: str, answer: dict[str, Any]) -> None:
             fail(f"{name}: expected.launchable.opens.present must be true, false or null")
 
 
-def _validate_installers(name: str, verdict: Any, installers: Any) -> None:
+def _validate_installers(name: str, verdict: Any, installers: Any, shared: bool) -> None:
     """The emulators a needs-installation verdict names: a list there, ``null`` everywhere else.
 
     Each names its emulator once, by a non-empty token, beside the entry that
     runs it or ``null`` — and an entry stated there runs that very emulator,
-    since the token is what the two are joined on.
+    since the token is what the two are joined on. *shared* says the answer is
+    a shared one, whose entries name no system.
     """
     if verdict != "needs-installation":
         if installers is not None:
@@ -4378,7 +4698,7 @@ def _validate_installers(name: str, verdict: Any, installers: Any) -> None:
         entry = installer["entry"]
         if entry is None:
             continue
-        _validate_emulator(name, entry)
+        _validate_emulator(name, entry, shared)
         if entry.get("emulator") != emulator:
             fail(f"{name}: an installer's entry must run the emulator it is named for")
 
@@ -4390,10 +4710,11 @@ def _validate_launch_command(name: str, answer: Any) -> None:
     says why: a caveat of its own, or the entry's own launch reason where the
     entry is not startable.
     """
-    _require_exact(name, answer, {"entry", "command", "caveats"}, "expected.launch_command")
+    _require_exact(name, answer, {"entry", "command", "caveats", "resolution"}, "expected.launch_command")
+    _validate_resolution(f"{name}: expected.launch_command", answer)
     entry, command = answer["entry"], answer["command"]
     if entry is not None:
-        _validate_emulator(name, entry)
+        _validate_emulator(name, entry, _shared(answer))
     _validate_caveats(name, answer["caveats"])
     startable = entry is not None and entry.get("availability") == "startable"
     if command is None:
@@ -4413,6 +4734,7 @@ PACKAGE_INSTALL_FIELDS = {
     "licence_files",
     "licence_folder",
     "caveats",
+    "resolution",
 }
 PACKAGE_TARGET_FIELDS = {"package", "title_id", "content_type", "destination", "install_folder", "boot_file"}
 PACKAGE_DESTINATIONS = {
@@ -4430,6 +4752,7 @@ def _validate_package_install(name: str, answer: Any) -> None:
     destination left unread says why.
     """
     _require_exact(name, answer, PACKAGE_INSTALL_FIELDS, "expected.package_install_command")
+    _validate_resolution(f"{name}: expected.package_install_command", answer)
     if answer["entry"] is not None:
         _validate_emulator(name, answer["entry"])
     _validate_caveats(name, answer["caveats"])
@@ -4490,7 +4813,7 @@ def _validate_install_path(name: str, path: Any) -> None:
         fail(f"{name}: a package install path's host_path is absolute or null")
 
 
-EXTRA_CONTENT_FIELDS = {"entry", "loads_from_folders", "folders", "content_folder_scanned", "caveats"}
+EXTRA_CONTENT_FIELDS = {"entry", "loads_from_folders", "folders", "content_folder_scanned", "caveats", "resolution"}
 EXTRA_CONTENT_FOLDER_FIELDS = {"path", "subfolders_scanned", "registered_before_launch", "extensions"}
 
 
@@ -4502,6 +4825,7 @@ def _validate_extra_content(name: str, answer: Any, query: Any) -> None:
     content.
     """
     _require_exact(name, answer, EXTRA_CONTENT_FIELDS, "expected.extra_content_folders")
+    _validate_resolution(f"{name}: expected.extra_content_folders", answer)
     if answer["entry"] is not None:
         _validate_emulator(name, answer["entry"])
     _validate_caveats(name, answer["caveats"])
@@ -4536,6 +4860,56 @@ def _validate_extra_content_folder(name: str, folder: Any) -> None:
         isinstance(e, str) and e.startswith(".") and e == e.lower() for e in extensions
     ):
         fail(f"{name}: an extra content folder's extensions are lowercase and dotted")
+
+
+def _validate_save_part(name: str, part: Any) -> None:
+    """One part of a pair: its memory and slot, its verdict, both groups, and what rides only one verdict."""
+    _require_exact(name, part, SAVE_PART_FIELDS, "each save portability part")
+    if part["memory"] not in KNOWN_SAVE_MEMORIES:
+        fail(f"{name}: a part's memory must be one of {sorted(KNOWN_SAVE_MEMORIES)}")
+    if part["slot"] is not None and (not isinstance(part["slot"], str) or not part["slot"]):
+        fail(f"{name}: a part's slot must be null or a non-empty string")
+    if part["region"] is not None and part["region"] not in KNOWN_SAVE_REGIONS:
+        fail(f"{name}: a part's region must be null or one of {sorted(KNOWN_SAVE_REGIONS)}")
+    if part["verdict"] not in KNOWN_PORTABILITY_VERDICTS:
+        fail(f"{name}: a part's verdict must be one of {KNOWN_PORTABILITY_VERDICTS}")
+    _validate_one_file_group(name, part["source_group"])
+    if part["target_group"] is not None:
+        _validate_one_file_group(name, part["target_group"])
+    moves = part["moves"]
+    if not isinstance(moves, list) or not set(moves) <= set(KNOWN_SAVE_MOVES):
+        fail(f"{name}: a part's moves must be a list drawn from {KNOWN_SAVE_MOVES}")
+    if moves != sorted(set(moves), key=KNOWN_SAVE_MOVES.index):
+        fail(f"{name}: a part's moves name each value once, in {KNOWN_SAVE_MOVES} order")
+    if bool(moves) != (part["verdict"] == "same-data"):
+        fail(f"{name}: a part's moves stand exactly where its verdict is same-data")
+    conversion = part["conversion"]
+    if conversion is not None:
+        _require_exact(name, conversion, {"rule", "length"}, "a part's conversion")
+        if part["verdict"] != "convertible":
+            fail(f"{name}: a conversion stands only on a convertible part")
+
+
+def _validate_save_portability(name: str, answer: Any) -> None:
+    """A pair: the two entries, one verdict per part, and a summary no milder than its most severe part."""
+    _require_exact(name, answer, SAVE_PORTABILITY_FIELDS, "expected.save_portability")
+    _validate_resolution(f"{name}: expected.save_portability", answer)
+    for side in ("source", "target"):
+        if answer[side] is not None:
+            _validate_emulator(name, answer[side], _shared(answer))
+    if answer["verdict"] not in KNOWN_PORTABILITY_VERDICTS:
+        fail(f"{name}: expected.save_portability.verdict must be one of {KNOWN_PORTABILITY_VERDICTS}")
+    parts = answer["parts"]
+    if not isinstance(parts, list):
+        fail(f"{name}: expected.save_portability.parts must be a list")
+    for part in parts:
+        _validate_save_part(name, part)
+    _validate_caveats(name, answer["caveats"])
+    severity = KNOWN_PORTABILITY_VERDICTS.index
+    if any(severity(part["verdict"]) > severity(answer["verdict"]) for part in parts):
+        fail(f"{name}: expected.save_portability.verdict is milder than one of its parts")
+    if not parts and answer["verdict"] != "unestablished":
+        fail(f"{name}: a pair with no part to judge answers unestablished")
 
 
 def _validate_command_body(name: str, command: Any) -> None:
@@ -4626,10 +5000,12 @@ def _validate_systems(name: str, answer: Any) -> None:
     """A systems answer: every system the installation lists, and why none when none."""
     if not isinstance(answer, dict) or set(answer) != {"systems", "caveats"}:
         fail(f"{name}: expected.systems must be {{'systems': [...], 'caveats': [...]}}")
-    if not isinstance(answer["systems"], list) or not all(
-        isinstance(s, str) and s for s in answer["systems"]
-    ):
-        fail(f"{name}: expected.systems.systems must be a list of non-empty strings")
+    if not isinstance(answer["systems"], list):
+        fail(f"{name}: expected.systems.systems must be a list")
+    for system in answer["systems"]:
+        _validate_system_pair(f"{name}: each expected.systems system", system)
+    if len({_system_identity(system) for system in answer["systems"]}) != len(answer["systems"]):
+        fail(f"{name}: expected.systems names a system more than once")
     _validate_caveats(name, answer["caveats"])
     unread = _no_catalogue_codes_in(answer["caveats"])
     derived = any(c["code"] == "emulator-list-derived" for c in answer["caveats"])
@@ -4737,6 +5113,7 @@ _EXPECTED_KEYS = {
     "launch_command",
     "extra_content_folders",
     "package_install_command",
+    "save_portability",
     "rom_location",
     "rom_locations",
     "entry_savefile_location",
@@ -4751,6 +5128,7 @@ _EXPECTED_KEYS = {
     "firmware",
     "identification",
     "systems_for_platform",
+    "systems_for_platforms",
     "platform_ids",
     "roots",
 }
@@ -4762,12 +5140,14 @@ _EXPECTATION_PAIRINGS = (
     ("catalogue", "catalogue_query"),
     ("systems", "systems_query"),
     ("systems_for_platform", "platform_systems_query"),
+    ("systems_for_platforms", "platform_pairs_query"),
     ("platform_ids", "platform_ids_query"),
     ("roots", "roots_query"),
     ("launchable", "launchable_query"),
     ("launch_command", "launch_command_query"),
     ("extra_content_folders", "extra_content_query"),
     ("package_install_command", "package_install_query"),
+    ("save_portability", "save_portability_query"),
     ("rom_location", "rom_location_query"),
     ("rom_locations", "rom_locations_query"),
     ("savefile_location", "savefile_query"),
@@ -4808,9 +5188,11 @@ _RESOLVER_EXPECTATIONS = {
     "launch_command",
     "extra_content_folders",
     "package_install_command",
+    "save_portability",
     "firmware",
     "identification",
     "systems_for_platform",
+    "systems_for_platforms",
     "platform_ids",
     "roots",
 }
@@ -4864,6 +5246,10 @@ def _block_checks(expected: dict[str, Any], inp: dict[str, Any]) -> tuple[_Block
         _BlockCheck("rom_locations", _validate_rom_locations),
         _BlockCheck("systems", _validate_systems),
         _BlockCheck("systems_for_platform", _validate_platform_systems),
+        _BlockCheck(
+            "systems_for_platforms",
+            lambda name, block: _validate_platform_systems(name, block, "systems_for_platforms"),
+        ),
         _BlockCheck("platform_ids", _validate_platform_ids),
         _BlockCheck("roots", _validate_roots),
         _BlockCheck("launchable", _validate_launchable),
@@ -4873,6 +5259,7 @@ def _block_checks(expected: dict[str, Any], inp: dict[str, Any]) -> tuple[_Block
             "extra_content_folders",
             lambda name, block: _validate_extra_content(name, block, inp["extra_content_query"]),
         ),
+        _BlockCheck("save_portability", _validate_save_portability),
         _BlockCheck("savestate_location", _validate_savestate_outcome),
         _BlockCheck("screenshot_location", _validate_screenshot_outcome),
         _BlockCheck(
@@ -4899,7 +5286,10 @@ def _block_checks(expected: dict[str, Any], inp: dict[str, Any]) -> tuple[_Block
         _BlockCheck(
             "firmware",
             lambda name, block: _validate_firmware(
-                name, block, for_content="content_path" in inp.get("firmware_query", {})
+                name,
+                block,
+                for_content="content_path" in inp.get("firmware_query", {}),
+                asked=inp.get("firmware_query", {}).get("kind") == "system",
             ),
         ),
         _BlockCheck(
@@ -4942,12 +5332,162 @@ def validate_machines_vector(vector: dict[str, Any]) -> None:
     _validate_expected(name, vector.get("expected"), vector.get("input", {}))
 
 
+# The platform-table family (issue #785): pairs in, the projected translation
+# out. Data only — no machine — so a client can run it against its reading of
+# the vendored table (#784 D27). Its schema counts its own generations.
+PLATFORM_TABLE_SCHEMA = 1
+
+
+def _validate_pairs(name: str, pairs: Any) -> None:
+    if not isinstance(pairs, list) or not pairs:
+        fail(f"{name}: input.pairs must be a non-empty list")
+    for pair in pairs:
+        if (
+            not isinstance(pair, list)
+            or len(pair) not in (2, 3)
+            or not all(isinstance(part, str) and part for part in pair)
+        ):
+            fail(f"{name}: each input pair is [source, key] or [source, key, version], all non-empty strings")
+
+
+def _validate_system_pair(where: str, pair: Any) -> None:
+    """A system an answer names (#784 D47): a ``{source, key}`` object, both non-empty strings."""
+    if (
+        not isinstance(pair, dict)
+        or set(pair) != SYSTEM_PAIR_FIELDS
+        or not all(isinstance(pair[part], str) and pair[part] for part in SYSTEM_PAIR_FIELDS)
+    ):
+        fail(f"{where} must be a {{source, key}} object of non-empty strings, got {pair!r}")
+
+
+def _system_identity(system: Any) -> Any:
+    """A system field as a set member: the pair as a tuple, the sentinel as itself."""
+    return (system["source"], system["key"]) if isinstance(system, dict) else system
+
+
+def _validate_resolution(where: str, answer: dict[str, Any], *, asked: bool = True) -> None:
+    """How the system the question was asked about was resolved (#784 D44, D49, D52).
+
+    ``resolution`` is ``null`` exactly where the question was asked about no
+    system (*asked* false), which only a firmware question can be. Otherwise
+    its ``status`` says how it ended: ``resolved`` names the one system the
+    question answered for and the tier that named it; ``ambiguous`` and
+    ``unanimous`` list two or more ``candidates`` with their catalogue status;
+    ``unknown`` and ``conflict`` name neither — and the answer's own caveats
+    carry the code stating the reason of every status but ``resolved``.
+    ``system-unanimous`` stands only beside ``unanimous``, and never beside
+    ``system-ambiguous``: one answer does not state both that the candidates
+    answer alike and that they answer differently. Related systems are
+    never a tier. ``translation`` is the platform table's answer for the pairs
+    that went through it, in the projection, or ``null``.
+    """
+    resolution = answer["resolution"]
+    if (resolution is None) == asked:
+        fail(f"{where}.resolution is null exactly where the question named no system")
+    if resolution is None:
+        return
+    _require_exact(where, resolution, RESOLUTION_FIELDS, "resolution")
+    status, system, relation = resolution["status"], resolution["system"], resolution["relation"]
+    candidates = resolution["candidates"]
+    if status not in RESOLUTION_STATUS_REASONS:
+        fail(f"{where}.resolution.status must be one of {sorted(RESOLUTION_STATUS_REASONS)}")
+    if (status == "resolved") != (system is not None):
+        fail(f"{where}.resolution names a system exactly when its status is resolved")
+    if (system is None) != (relation is None):
+        fail(f"{where}.resolution states a relation exactly for a resolved system")
+    if system is not None:
+        _validate_system_pair(f"{where}.resolution.system", system)
+        if relation not in RESOLUTION_RELATIONS:
+            fail(f"{where}.resolution.relation must be one of {sorted(RESOLUTION_RELATIONS)}")
+    _validate_candidates(where, status, candidates)
+    _validate_resolution_translation(where, resolution)
+    reason = RESOLUTION_STATUS_REASONS[status]
+    codes = {c["code"] for c in answer["caveats"]}
+    if reason is not None and reason not in codes:
+        fail(f"{where}.resolution is {status} and the answer does not state {reason}")
+    if status == SHARED_STATUS and RESOLUTION_STATUS_REASONS["ambiguous"] in codes:
+        fail(f"{where}.resolution is {status} and the answer also states system-ambiguous")
+    if status != SHARED_STATUS and RESOLUTION_STATUS_REASONS[SHARED_STATUS] in codes:
+        fail(f"{where}.resolution is {status} and the answer states system-unanimous")
+
+
+def _validate_resolution_translation(where: str, resolution: dict[str, Any]) -> None:
+    """What the table's translation says, the resolution says too (the type's rules, :class:`SystemResolution`).
+
+    Only an agreed translation names candidates or a system the pairs are not
+    exactly, and a table conflict is the resolution's conflict. An unknown
+    resolution may carry no translation: a name read live that the
+    installation does not hold names nothing here too (#784 D53).
+    """
+    translation = resolution["translation"]
+    if translation is not None:
+        validate_translation_projection(f"{where}.resolution.translation", translation)
+    intersection = None if translation is None else translation["intersection_status"]
+    if (resolution["candidates"] or resolution["relation"] not in (None, "exactMatch")) and intersection != "agreed":
+        fail(f"{where}.resolution names candidates or a relation other than exactMatch without an agreed translation")
+    if intersection == "conflict" and resolution["status"] != "conflict":
+        fail(f"{where}.resolution is {resolution['status']} beside a table conflict")
+
+
+def _validate_candidates(where: str, status: str, candidates: Any) -> None:
+    """A resolution's candidates: two or more systems with their status, exactly where it is ambiguous or unanimous."""
+    if not isinstance(candidates, list) or (status in CANDIDATE_STATUSES) != (len(candidates) >= 2) or (
+        candidates and status not in CANDIDATE_STATUSES
+    ):
+        fail(
+            f"{where}.resolution.candidates lists two or more systems, exactly where the status is ambiguous or "
+            "unanimous"
+        )
+    for candidate in candidates:
+        _require_exact(where, candidate, {"system", "status"}, "each resolution candidate")
+        _validate_system_pair(f"{where}.resolution.candidates[].system", candidate["system"])
+        if candidate["status"] not in KNOWN_PLATFORM_STATUSES:
+            fail(f"{where}.resolution.candidates[].status must be one of {sorted(KNOWN_PLATFORM_STATUSES)}")
+    if len({(c["system"]["source"], c["system"]["key"]) for c in candidates}) != len(candidates):
+        fail(f"{where}.resolution.candidates names each system once")
+
+
+def _validate_system_argument(where: str, system: Any) -> None:
+    """A question's system (#784 D10, D49): a bare name, one pair, or a non-empty list of pairs.
+
+    A pair is ``[source, key]`` or ``[source, key, version]``, every part a
+    non-empty string, as the platform questions take them.
+    """
+    def is_pair(value: Any) -> bool:
+        return isinstance(value, list) and len(value) in (2, 3) and all(isinstance(p, str) and p for p in value)
+
+    named = isinstance(system, str) and bool(system)
+    listed = isinstance(system, list) and bool(system) and all(is_pair(pair) for pair in system)
+    if not (named or is_pair(system) or listed):
+        fail(f"{where} must be a non-empty name, a [source, key(, version)] pair or a non-empty list of pairs")
+
+
+def validate_platform_table_vector(vector: dict[str, Any]) -> None:
+    name = vector["name"]
+    if not set(vector) <= {"name", "rationale", "input", "expected"} or not {"input", "expected"} <= set(vector):
+        fail(f"{name}: vector keys must be name/rationale/input/expected")
+    if "rationale" in vector and not isinstance(vector["rationale"], str):
+        fail(f"{name}: rationale must be a string when present")
+    inp = vector["input"]
+    if not isinstance(inp, dict) or set(inp) != {"pairs"}:
+        fail(f"{name}: input must carry exactly 'pairs'")
+    _validate_pairs(name, inp["pairs"])
+    validate_translation_projection(f"{name}: expected", vector["expected"])
+    asked = [[pair[0], pair[1].strip(), pair[2] if len(pair) == 3 else None] for pair in inp["pairs"]]
+    echoed = [[p["source"], p["key"], p["version"]] for p in vector["expected"]["pairs"]]
+    if asked != echoed:
+        fail(f"{name}: expected.pairs must echo the asked pairs in order")
+
+
 FAMILIES = {
-    "machines": ("machines", validate_machines_vector),
+    "machines": ("machines", validate_machines_vector, SCHEMA),
+    "platform-table": ("platform-table", validate_platform_table_vector, PLATFORM_TABLE_SCHEMA),
 }
 
 
-def validate_file(path: Path, family_name: str, validate_vector, seen_inputs: dict[str, str]) -> int:
+def validate_file(
+    path: Path, family_name: str, validate_vector, seen_inputs: dict[str, str], schema: int = SCHEMA
+) -> int:
     try:
         data = json.loads(path.read_text())
     except json.JSONDecodeError as exc:
@@ -4957,8 +5497,8 @@ def validate_file(path: Path, family_name: str, validate_vector, seen_inputs: di
             fail(f"missing top-level key {key!r}")
     if data["family"] != family_name:
         fail(f"family must be {family_name!r}, got {data['family']!r}")
-    if data["schema"] != SCHEMA:
-        fail(f"schema must be {SCHEMA}, got {data['schema']!r}")
+    if data["schema"] != schema:
+        fail(f"schema must be {schema}, got {data['schema']!r}")
     names: set[str] = set()
     for idx, vector in enumerate(data["vectors"]):
         name = vector.get("name")
@@ -4980,7 +5520,7 @@ def validate_file(path: Path, family_name: str, validate_vector, seen_inputs: di
 def main() -> None:
     total = 0
     file_count = 0
-    for directory, (family_name, validate_vector) in sorted(FAMILIES.items()):
+    for directory, (family_name, validate_vector, schema) in sorted(FAMILIES.items()):
         files = sorted((REPO_ROOT / "vectors" / directory).glob("*.json"))
         if not files:
             print(f"no vector files found under vectors/{directory}/")
@@ -4988,7 +5528,7 @@ def main() -> None:
         seen_inputs: dict[str, str] = {}
         for path in files:
             try:
-                total += validate_file(path, family_name, validate_vector, seen_inputs)
+                total += validate_file(path, family_name, validate_vector, seen_inputs, schema)
             except VectorError as exc:
                 print(f"{path.relative_to(REPO_ROOT)}: {exc}")
                 raise SystemExit(1) from None

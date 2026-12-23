@@ -330,7 +330,7 @@ installations = atlas.detect(home)  # searched: ~/Applications, ~/AppImages, ~/E
 A named AppImage wins and is the installation whether or not it is there — a named file that is missing is a handle
 whose health says `marker-missing`, and a relative name raises `ValueError`. Unnamed, a file named `eden*.appimage`
 (case-insensitive) in one of those folders is found; several found are never picked between: the health states
-`appimage-ambiguous` with the `candidates`, the entry is `unestablished` for that reason, and the launch refuses — name
+`appimage-ambiguous` with the `appimages`, the entry is `unestablished` for that reason, and the launch refuses — name
 the one that runs. `every_installation` takes the same keyword.
 
 There is no catalogue to read, so the handle answers `switch` with one entry of its own: `kind` `standalone`, `label`
@@ -702,88 +702,280 @@ stops — a missing or unreadable file, a ref packed away — states no version 
 The deployed ES-DE's version is part of the verification record's provenance, not of the runtime comparison: on disk it
 only exists in `~/ES-DE/logs/es_log.txt` after a first launch, and a fresh installation has none.
 
-## Arriving from a public platform id
+## Naming a system: a name or a pair
 
-Every question about a system — `emulators_for`, `firmware_for_system` — takes an id in **ES-DE's vocabulary**: `gb`,
-`n64`, `dreamcast`. That is what a frontend catalogue on the machine declares, so it is what an answer can be about.
-
-If your catalogue speaks a public vocabulary — IGDB, libretro's database names, ScreenScraper or TheGamesDB ids — atlas
-translates it, and qualifies the translation by this installation:
+Every question that names a system — `emulators_for`, `rom_location`, `launchable`, `launch_command`,
+`save_portability`, `firmware_for_system`, `platform_ids`, `savefile_location`'s `system=`, and RetroDECK's
+`gamelist_selections` — takes it in one of three forms:
 
 ```python
-answer = inst.systems_for_platform("igdb", "dc")     # slug or numeric id as a string, both match
-# answer.platforms == ('dreamcast',)                  ← the crosswalk half: what the id corresponds to
-# answer.matches   == (PlatformSystemMatch(system='dreamcast', status='declared',
+inst.emulators_for("gba")                                         # a bare name: this installation's own word
+inst.emulators_for(("romm", "gba"))                               # one (source, key) pair
+inst.emulators_for(("libretro", "Nintendo - Game Boy Advance", "1.0"))  # a pair with a version, applied as below
+inst.emulators_for([("romm", "gba"), ("igdb", "24")])             # several pairs, asked together
+```
+
+**The source decides the route.** Each installation reads its catalogue in its own sources: ES-DE's names on every ES-DE
+frontend (`esde`), RetroDECK's own beside them on RetroDECK (`esde`, `retrodeck` — its `primehack`, say), and the
+libretro database names its cores' `.info` files declare on a bare RetroArch (`libretro` — `"Atari - 2600"`, not
+`atari2600`). A bare name is the short form of a pair in the first of them. A pair in one of them is read live against
+the machine's catalogue, exactly as spelled, so `("esde", "primehack")` on RetroDECK reaches the catalogue's own
+primehack; it never meets the table, so a version stated with it is not applied and the answer says so in
+`platform-version-unapplied` with the pair's `source`, `key` and `version` — the example's libretro pair on a bare
+RetroArch, whose own source is libretro. A pair in any other source of the platform table goes through the table: the
+systems of this installation it names exactly, or failing that the ones it is a part of, or failing that the ones it is
+wider than — never a related one. The first of those tiers that names any system decides, held here or not: on RetroDECK
+`("emudeck", "primehacks")` names RetroDECK's own `primehack` exactly and ES-DE's `wii` as the system it is a part of,
+so a catalogue that does not declare primehack answers it unknown rather than falling through to wii. There is no
+fallback between the routes. What that means for a client: one whose vocabulary comes from somewhere else — a scraper, a
+server, a ROM folder layout — sends pairs, always; one that read this installation's catalogue, or reuses a system an
+answer named, sends the name.
+
+A few systems no catalogue source of an ES-DE frontend names still have firmware or cores filed under them, so atlas
+names them there by a cited pair of another source: RomM's `ti-83` for the TI-83, libretro's `BK-0010/BK-0011` and
+`Enterprise - 128` for the BK and the Enterprise. On a bare RetroArch a core that declares no database name is filed
+under the pair `atlas/data/core_systems.json` cites for it, translated into libretro's key where the table names exactly
+one. Ask with that pair and the emulators come from the installed cores, on every arrangement. The installation holds
+such a system only where a core it is cited for is installed — on a bare RetroArch the core whose packaged pair or map
+target it is, on RetroDECK and EmuDeck the core whose `systemname` maps to it (numero for the TI-83, bk for the BK,
+ep128emu for the Enterprise); where none is, the pair names no system here, as any system the installation does not
+hold.
+
+**An answer about a system says how it resolved it**, in `resolution` — the answers of `emulators_for`, `rom_location`,
+`launchable`, `launch_command`, `save_portability`, `firmware_for_system` and `platform_ids`:
+
+```python
+answer = inst.emulators_for(("emudeck", "sneshd"))
+answer.resolution.status       # 'resolved' — or 'unknown', 'ambiguous', 'unanimous', 'conflict' where no single system was named
+answer.resolution.system       # ('esde', 'snes') — the system the answer is about, as this installation names it
+answer.resolution.relation     # 'broadMatch' — sneshd is a part of the SNES; 'exactMatch' for a name read live
+answer.resolution.candidates   # () — filled only where the pairs named several systems, alike or not
+answer.resolution.translation  # the table's answer for the pairs that went through it; None for a name read live
+```
+
+Where the pairs name one system the installation holds, the question answers for it and `resolution.status` is
+`resolved`. Where they name none, disagree, or name several that answer differently, the question answers its own empty
+or unknown form, `resolution.system` is `None`, and the status says which, each beside the caveat that states the
+reason: `unknown` with `system-unknown` once per asked pair, or per system the table reached, that names nothing here
+(data: `source`, `key`), `ambiguous` with `system-ambiguous` when several systems the installation holds answer and
+either their answers differ or the question is `platform_ids`, which asks about the name's standing and asks none of
+them — atlas picks none, and `candidates` lists each with its status here — and `conflict` with `system-pairs-conflict`
+when the pairs name different systems. Branch on the status, not on the caveat codes: `resolved` means the installation
+holds the system, on every route.
+
+**Several systems that answer alike answer together.** Where the pairs name several systems the installation holds, each
+is asked as if it had been named alone, and where every one of them gives the same answer to the question asked, that
+shared answer is the answer: `resolution.status` is `unanimous`, `system-unanimous` stands where `system-ambiguous`
+would (data: the parallel `sources` and `keys` of the candidates), `resolution.system` is `None` and `candidates` still
+lists them all — atlas picks none, it found nothing to pick between. Read a `unanimous` answer as you read a `resolved`
+one, except that it names no system: an entry's `system` is `None` (`null`), and a caveat that names a candidate's own
+system is stated once per candidate, in the order `candidates` lists them. Keep sending the same pairs — the answer is
+about them, not about one of the systems, and a later question with the same pairs is answered by the same rule.
+
+"The same" is the serialized answer with `resolution` aside, caveats included, each candidate's own pair set aside where
+its answer states it: an entry's `system`, and the `source` and `key` of a caveat's or a refusal's data where every
+candidate's statement at that place names that candidate's own system (#784 D70). A statement that names one sibling in
+every candidate's answer — a firmware verdict recorded for the system the core files its firmware under — is compared as
+it stands and stated once. Everything else must match, and so must the command each entry launches, which the catalogue
+answer does not serialize. Order counts where an answer promises one: `emulators_for` lists its entries in launch
+priority, so the same entries in another order are a different answer and stay `ambiguous`; `launch_command` compares
+the entry that would run (or the one `label` names), its `declared_index` included, and its command, so siblings that
+share their first entry share a command even where their lists differ; `launchable` compares that entry and the rest of
+its answer — the accepted tokens, the alternatives, the installers; `firmware_for_system` promises no order of its
+cores, compares them as a set and lists the shared answer's by core file name, an emulator without one after them by its
+`emulator`. A firmware requirement a standalone firmware card files under the asked system is compared as it stands, so
+candidates that differ only there stay `ambiguous`; a card applies only to the systems it lists and every packaged card
+lists one, so no two siblings carry such a requirement. Two siblings with folders of their own are `ambiguous` on
+`rom_location`; on a bare RetroArch, which has no catalogue to read, every candidate answers the ROM folder question
+alike. Prose no serializer writes — such as a caveat's or a refusal's `message`, an answer's `sources`, a `provenance`,
+a save redirect's `citation` — never decides whether the candidates agree; where they differ the shared answer states
+each distinct value once, in candidate order, and where they are equal that value (#784 D67 c).
+
+An entry of a shared answer answers its own questions — `savefile_location`, `savestate_location`,
+`texture_pack_location`, `mod_location` — by the same rule: each candidate's entry at its place is asked, and where they
+all give the same answer (a stated absence of savestates included) that is the answer. Where they all refuse for the
+same reason, the entry refuses with that reason — as it stands where it names no system (#784 D71) — and a refusal whose
+data names the entry's system — `standalone-unsupported`, `standalone-variant-unestablished`, `core-file-foreign` —
+names every candidate instead, as the parallel `sources` and `keys` in candidate order in place of `source` and `key`
+(#784 D69). Where they answer differently the entry refuses with the `Unresolved` code `system-ambiguous`, the word the
+caveat uses, its `data` naming the candidates as `sources` and `keys`. A difference is never an exception and never one
+candidate's answer. `save_portability` asks no shared entry: each candidate's answer weighs that candidate's own
+entries, and the answers are compared like any other.
+
+The rule is the same on every installation and for every question that answers about a system — `emulators_for`,
+`launch_command`, `launchable`, `firmware_for_system`, `rom_location`, `savefile_location` asked with a system, and
+`save_portability`; `platform_ids` asks about a name's standing and keeps answering several systems `ambiguous`.
+
+`platform_ids` keeps a name the installation does not hold, an own name or a system the table reached, as the system it
+spells, with `status` `absent` or `disabled` — `absent` for one the catalogue declares in a form ES-DE skips — a
+`resolved` resolution and `system-unknown` beside it, because telling "disabled here" from "an unknown name" is what it
+is for; its candidates carry `disabled` and `absent` as well, where every other question's are `declared`. Every other
+question answers a name the installation does not hold, read live or reached through the table, as naming no system
+here: the status is `unknown` with `system-unknown` beside it, the emulator and ROM-folder questions included, and
+RetroDECK's `gamelist_selections` refuses it (below). An own pair it does not hold, asked beside others, is an unknown
+pair and decides nothing. The installation does not hold a system on RetroDECK and EmuDeck where the catalogue, read in
+full, does not declare it, or declares it without an `<extension>` list or a `<command>`, which ES-DE skips wholesale
+and which the questions that list systems do not count as declared either — a `<command>` with no text is still one, so
+a system whose commands are all blank is held, and its catalogue and launch answers say why nothing starts with
+`launch-resolution-unsupported` (while EmuDeck's bundled layer is sealed the undeclared system, or a declaration of the
+skipped one that ES-DE loads, may sit there, and the sealed statement is the whole claim; where a layer does not parse,
+the catalogue in force is empty but nothing that layer meant to declare was read, so `catalogue-invalid` is the whole
+claim, and an empty firmware answer states `firmware-declaration-unknown`, a look that failed), and on a bare RetroArch
+where no installed core names it — by a libretro database name its `.info` declares, or by the pair atlas packages for a
+core that declares none. A system named by a cited pair is held where a core it is cited for is installed, on every
+arrangement. A declaration ES-DE skips shadows nothing: where the custom `es_systems.xml` declares a system without an
+`<extension>` list or a `<command>` and the bundled file declares it in full, the bundled declaration is the system and
+every answer is the bundled one's — ES-DE reads the custom file first and keeps a later declaration out only for a
+system it loaded; under `<loadExclusive/>` the bundled file is not read, so the skipped custom declaration stays the
+system and it is not held. An unknown name is never answered as a system the catalogue lists nothing for. A pair the
+table cannot place rides along with its own caveat (`platform-unmapped`, `platform-excluded`, `platform-source-unknown`)
+and does not decide anything; a stated version the table does not hold is `platform-source-version-differs` in the
+translation.
+
+Two questions take a system without answering about it. `savefile_location` uses it to key the core's recorded file set:
+its placement carries no `resolution`, so the same caveats lead the placement's own, and so does
+`platform-source-version-differs`, which every other answer states only in its translation (#784 D56). Records are filed
+under ES-DE's system names. A system in ES-DE's or RetroDECK's source keys one by its own key as it stands, and so does
+an asked pair in one of those sources — `("esde", "gb")` asked on a bare RetroArch keys gb. Any other system keys the
+ES-DE names the table reaches from it, and where those are several — libretro's Game Boy is gb and sgb — the record keys
+it where the entries it holds for them state the same files. A name it holds no entry for is no disagreement: the files
+are the held names' files, and `save-record-partial` names the others as `sources` and `keys` (Gambatte holds gb, not
+sgb). Where two held entries state different files, the file set is unknown and `save-record-ambiguous` names them.
+`save_portability` consults its save-format records by the same rule, and says the same things with the entry's `side`.
+A system that was asked and keys no record answers the file set unknown, and `save-record-unrecorded` names the core and
+the system as asked, as `source` and `key` or, where several pairs were asked, the parallel `sources` and `keys` — a key
+the record does not list (gbh, a system added by hand), a name that reaches no ES-DE name (a bare RetroArch's DICE), a
+cited pair or RetroDECK's own name. Pairs that name several systems key the record once per candidate, and where the
+placements all agree the placement is that one, the resolution's statements, `system-unanimous` among them, leading its
+caveats; where every candidate refuses alike, that refusal, which carries no resolution statement; otherwise no record
+is keyed and the resolution's own caveat states why, not this one. The files every system of a record agrees on answer
+only a question that names no system. RetroDECK's `gamelist_selections` answers about a whole gamelist and has no
+caveats to state them in, so an argument that names no single system, or a name the catalogue does not declare, raises
+`ValueError`, as a malformed one does; what else a resolved system carries — a version not applied, a pair the table
+does not hold — its answer does not carry.
+
+Every answer field that names a system is a `{source, key}` pair — `entries[].system`, `systems()`, a firmware
+requirement's `system` (or `_unknown`, where nothing names the system of the core that declared it) — and caveat data
+names one flat, as `source` and `key`, or several as the parallel lists `sources` and `keys`. On the command line a
+subcommand takes the bare name as `SYSTEM` (or `--system`) and pairs as `--pair SOURCE:KEY[@VERSION]`, repeated for
+several; giving both is a usage error. `save-portability`'s `--source` and `--target` are the two catalogue labels, not
+a pair's source.
+
+`atlas.known_systems()` and `atlas.from_esde_system()` list the system names one catalogue declares (RetroDECK
+0.10.9b's: ES-DE's plus its own primehack and portmaster), not every system a question can take; #797 replaces them with
+the platform table.
+
+## Arriving from a public platform id
+
+A question takes a pair of any source the platform table holds, as above. If your catalogue speaks another vocabulary —
+RomM's slugs or folder names, a distribution's folders (Batocera, KNULLI, ROCKNIX, EmuDeck, RetroDECK), ES-DE's platform
+ids, libretro's database names, IGDB ids and slugs, ScreenScraper or TheGamesDB ids — atlas translates it from one
+packaged table that maps the keys of every source onto one another. The pure lookup takes `(source, key)` pairs and
+needs no machine:
+
+```python
+answer = atlas.translate([("romm", "genesis")])
+# per source, that source's keys for the systems the pair names, each with its relation:
+#   esde     genesis, megadrive, megadrivejp  — narrowMatch: ES-DE is finer here, RomM's slug covers all three
+#   batocera megadrive, megadrive-msu         — narrowMatch
+#   romm     genesis                          — exactMatch
+# a source with no key for those systems states 'none'
+answer.table_version, answer.source_versions   # the table's version; per source, each project it is read from at its pinned version
+```
+
+Several keys in one source are a fact about that source being finer, never uncertainty: the answer states the set, and
+your rules (or your user) decide. Each key carries its citations — the pinned file and line (or folder), a Wikidata
+statement that agrees, or the evidence a reviewed hand judgement adds — each line named once. A folder that holds a
+content subset of a system, such as EmuDeck's `sneshd` for the SNES, answers as a part of it: the SNES keys are
+`broadMatch` from it, and it is `narrowMatch` from them.
+
+Ask with more than one pair and the answer adds their **intersection**:
+`[("romm", "genesis"), ("folder",
+"megadrivejp")]` narrows RomM's slug, which covers three ES-DE systems, to the
+Japanese Mega Drive alone. A bare folder name — the source `"folder"` — means the union of what every folder vocabulary
+means by it, and only another pair narrows it. The intersection says how much of each shared system the pairs cover
+together: where one pair means only a part of it, a key covering the whole system is `broadMatch` there — an asked key
+too, once another pair narrows it — and the key whose part it is stays `exactMatch`. Pairs that meet on a system only
+through different parts or overlaps of it — two part keys, two overlap keys, a part and an overlap, a part key and a
+content subset, or two content subsets of one system, such as
+`[("libretro", "Nintendo - Wii (Digital)"), ("retrodeck", "primehack")]` or libretro's `MAME` and `MAME 2000` — still
+share it, but the table cannot know whether those share content: their keys are `relatedMatch`, and
+`platform-parts-unestablished` names the pairs that meet through a part or an overlap, as two lists of one length,
+`sources` and `keys`. Pairs that share no system are a `conflict` naming them (`[("esde", "sgb"), ("esde", "gbc")]`),
+and atlas picks neither.
+
+A pair the table does not hold is `unknown`, and one caveat says why: `platform-unmapped` for a key its source does not
+have, `platform-excluded` for a key the table places on no system on purpose (with the recorded `reason`), and
+`platform-source-unknown` for a source the table does not carry, which names the asked `key` too and lists the table's
+`sources`. Keys compare exactly as their source spells them, case included: `("igdb", "SNES")` is unknown while
+`("igdb", "snes")` is known. A pair may carry the version of its source, `("romm", "genesis", "5.3.0")`. A column read
+from several projects is pinned once per project — `screenscraper` at ES-DE `v3.5.0` and at RomM `5.4.1` — and a stated
+version matches when it is one of them. Where it matches none, the answer is the pinned meaning plus the
+`platform-source-version-differs` caveat, whose `pins` maps each project of that column to its version. A version on a
+bare folder pair names no single source, so it is not applied and `platform-version-unapplied` says so — ask the folder
+vocabulary by name (`romm-folder`, `batocera`, …) to have it applied. Keys are strings — a numeric id passes as its
+decimal string — and a non-string raises `ValueError` rather than being coerced.
+
+The table's sources, their pins, licences and the decision to ship each are in `atlas/data/SOURCES.md`. The
+ScreenScraper and TheGamesDB ids come from ES-DE's own scraper maps (RomM's ScreenScraper table adds the boards and
+games ES-DE maps to a family tag, `cps1` or `doom`), and the IGDB column holds both keys of each record in RomM's IGDB
+list on the same rows: the **numeric** platform id — the stable one; IGDB re-spells slugs under an unchanged id, so
+prefer `str(igdb_id)` — and the slug as recorded at the pin.
+
+The handle question qualifies a pair by this installation:
+
+```python
+answer = inst.systems_for_platform("romm", "dc")
+# answer.translation   ← the table's answer for ("romm", "dc"), as atlas.translate gives it
+# answer.matches   == (PlatformSystemMatch(system=('esde', 'dreamcast'), status='declared',
 #                                          platforms=('dreamcast',), tags_source='catalogue'),)
 ```
 
-The platform value is a string in every vocabulary, so a numeric id passes as its decimal string: holding IGDB's numeric
-`igdb_id`, ask with `str(igdb_id)`. An unknown vocabulary and a non-string value both raise `ValueError`, and nothing is
-coerced on the way in — `str()` of `None`, `True` or `7.0` is `'None'`, `'True'` or `'7.0'`, so atlas states what it
-wanted rather than reporting `platform-unmapped` for a value that was never a key.
+A system matches when the translation names it in a catalogue column this installation deploys — ES-DE's system names,
+and RetroDECK's own on a RetroDECK (EmuDeck's catalogue declares ES-DE's names only; its ROM folders are a folder
+vocabulary), and on a bare RetroArch libretro's column together with the cited pairs atlas packages for its cores — and
+a declared system also matches through its live `<platform>` tag when that tag is an exact ES-DE platform key of the
+translation — the table does not know the name of a system the user added by hand, but it knows the tag that system
+carries. Each match's `status` says what your next step is, and the three never collapse:
 
-The question is answered from its two rightful places. What the id _corresponds to_ is world knowledge — a pinned,
-source-cited crosswalk (`atlas/data/platform_ids_crosswalk.json`), keyed on ES-DE's **platform** vocabulary and, for
-IGDB, on the **numeric id** (IGDB slugs drift: platform 117 renamed `philips-cd-i` → `philips-cdi` under the same
-number). Whether the corresponding systems _are here_ is read off the machine: every catalogue system carries a
-`<platform>` tag connecting it to its platform family (`sfc` → `snes`, `naomi` → `arcade`), so a system the user added
-by hand translates without any table knowing it.
-
-Each match's `status` says what your next step is, and the three never collapse:
-
-- **`declared`** — this installation's catalogue lists it: place content now.
+- **`declared`** — this installation's catalogue lists it in a form the frontend loads: place content now. A system the
+  catalogue declares without an `<extension>` list or a `<command>` is one ES-DE skips: on a catalogue read in full it
+  is `absent`, and `systems()` and `rom_locations()` do not list it either; while EmuDeck's bundled layer is sealed it
+  is answered as one the readable layers do not declare, so it is listed where the installed cores derive it.
 - **`disabled`** — the catalogue's text carries it only inside an XML comment (RetroDECK 0.10.9b shipped 31 systems that
   way): present and deliberately off — the user would have to enable it.
-- **`absent`** — the vocabulary knows the system and this installation does not have it: don't place content here.
+- **`absent`** — the vocabulary knows the system and this installation does not have it: don't place content here. On a
+  bare RetroArch the vocabulary is libretro's column of the table, and an absent system is a key no installed core
+  declares.
 
 `tags_source` says where the tags came from: `catalogue` is a live read; `vocabulary` is the stated build's snapshot
-column (what backs an `absent` system, and a sealed catalogue's derived systems). A value nothing maps to answers no
-systems, no platforms and the `platform-unmapped` caveat — placing content under the raw id would name a folder no
-catalogue declares, which is exactly the quiet failure this question exists to prevent.
+column (what backs an `absent` system, a sealed catalogue's derived systems, and every system of a bare RetroArch, whose
+libretro names carry no tags of their own). A pair the table does not hold answers no matches and the translation's own
+caveat, `platform-unmapped`, `platform-excluded` or `platform-source-unknown` — placing content under the raw key would
+name a folder no catalogue declares, which is exactly the quiet failure this question exists to prevent.
 
-A few ids stand for one **system** rather than a platform. ES-DE tags `cps1` `arcade` like every other arcade system, so
-ScreenScraper's id for the CPS1 board cannot live in a platform row without answering all of them. Those ids come from a
-second pinned table keyed by system (`atlas/data/platform_ids_by_system.json`), and an id listed there wins:
+Several pairs go to `inst.systems_for_platforms([("romm", "genesis"), ("folder", "megadrivejp")])`: the same answer, its
+matches the systems the intersection names, and nothing at all for a conflict. Both forms give one answer shape: the
+asked pairs are `translation.pairs`, in the order asked, and every unknown pair's own caveat is lifted onto the answer,
+as is `platform-parts-unestablished`.
 
-```python
-answer = inst.systems_for_platform("screenscraper", "6")
-# answer.systems   == ('cps1',)                       ← the per-system half: the one system the id stands for
-# answer.platforms == ()                              ← no platform was resolved
-# answer.matches   == (PlatformSystemMatch(system='cps1', status='declared',
-#                                          platforms=('arcade',), tags_source='catalogue'),)
-```
-
-`systems` and `platforms` are never both filled, and the one system is qualified exactly as a tag match is — `declared`,
-`disabled` or `absent`. ScreenScraper's generic arcade id (`75`) is not in that table and keeps answering every `arcade`
-system. `atlas.systems_for(vocabulary, value)` asks the table alone, without a machine.
-
-The reverse direction reads the system's own tags and translates them out:
+The reverse direction reads the system's own tags and gives the table's answer for the system's name in the first
+catalogue column this installation deploys that holds it; for a declared system the table knows by no name (one added by
+hand), it gives the answer for its live tags that each name one system, and where neither reaches the table the answer
+is `unknown` with `platform-unmapped`:
 
 ```python
 answer = inst.platform_ids("sfc")
-# answer.platforms  == ('snes',)                      ← the tag, read live when declared
-# answer.identities[0].igdb  == (IgdbIdentity(id=19, slug='snes', ...), IgdbIdentity(id=58, slug='sfam', ...))
-# answer.identities[0].libretro == ('Nintendo - Super Nintendo Entertainment System',)
+# answer.platforms   == ('snes',)                     ← the tag, read live when declared
+# answer.translation ← every source's keys for sfc, as atlas.translate([("esde", "sfc")]) gives them
 ```
 
-It translates the crosswalk only: `platform_ids("cps1")` answers the `arcade` identities, not ScreenScraper `6`, though
-the forward question answers `cps1` for that id.
+Two caveats state the tags that name no ES-DE platform id: `platform-unknown` (a token outside ES-DE's platform ids —
+the same token ES-DE itself warns about and drops) and `platform-scraping-ignored` (the catalogue's deliberate `ignore`
+opt-out).
 
-Two caveats state the tags a translation cannot use: `platform-unknown` (a token outside the platform vocabulary — the
-same token ES-DE itself warns about and drops) and `platform-scraping-ignored` (the catalogue's deliberate `ignore`
-opt-out). RomM's own slugs are deliberately not a vocabulary here: RomM publishes each platform's IGDB identifiers
-itself, so a RomM client arrives via `igdb` without atlas learning a server product's private namespace.
-
-**If you keep a private map anyway**, validate it — the target set is still the contract:
-
-```python
-atlas.from_esde_system("dreamcast")       # 'dreamcast' — a name that IS an id, echoed back
-atlas.from_esde_system("sega-dreamcast")  # None — not an id, whatever it looks like
-atlas.known_systems()                     # every id, sorted — the whole vocabulary
-```
-
-The id set and the crosswalk are packaged data, cited to pinned builds and guarded by tests. They move with atlas
-releases, not with your code — so pin your atlas version and re-run your checks when you bump it.
+The platform table is packaged data, cited to pinned builds and guarded by tests. It moves with atlas releases, not with
+your code — so pin your atlas version and re-run your checks when you bump it.
 
 ## Where does this save live?
 
@@ -962,26 +1154,28 @@ frontend catalogue at all, so `emulators_for` there answers `emulator-catalogue-
 system. Say it yourself and the answer follows:
 
 ```python
-install.savefile_location(content_path=rom, core_so="mgba_libretro.so", system="gb")
+install.savefile_location(content_path=rom, core_so="mgba_libretro.so", system=("esde", "gb"))
 #   file_set: declared ('Game.srm', 'Game.rtc')
-install.savefile_location(content_path=rom, core_so="mgba_libretro.so", system="gba")
+install.savefile_location(content_path=rom, core_so="mgba_libretro.so", system="Nintendo - Game Boy Advance")
 #   file_set: declared ('Game.srm',)          — same core, same ROM path, different system
-install.savefile_location(content_path=rom, core_so="mgba_libretro.so", system="n64")
+install.savefile_location(content_path=rom, core_so="mgba_libretro.so", system=("esde", "n64"))
 #   file_set: unknown ()                       — the record covers no such system; nothing is invented
 ```
 
-`system` speaks the same vocabulary every other question here does — ES-DE's ids, `atlas.known_systems()` — and it is
-never derived from the core. A core's own metadata says which systems it _can_ run (mGBA declares Game Boy, Game Boy
-Color and Game Boy Advance); it cannot say which one the content in your hand is, and guessing would answer a Game Boy
-question with Game Boy Advance behaviour. Name it, or accept the answer below.
+`system` takes what every other question here takes — a bare RetroArch's own word is the libretro database name, and any
+table source's pair reaches it ("Naming a system: a name or a pair") — and it is never derived from the core. A core's
+own metadata says which systems it _can_ run (mGBA declares Game Boy, Game Boy Color and Game Boy Advance); it cannot
+say which one the content in your hand is, and guessing would answer a Game Boy question with Game Boy Advance
+behaviour. Name it, or accept the answer below.
 
 **Without a system, a record still answers where its systems agree.** Most cores are one behaviour: of the 66 recorded
 cores, 65 write the same files for every system they cover, so the answer holds whichever of them the content is. It
-comes with `file-set-across-systems`, whose `data["systems"]` lists exactly the systems the claim is scoped to:
+comes with `file-set-across-systems`, whose `data["sources"]` and `data["keys"]` name exactly the systems the claim is
+scoped to, one pair per index:
 
 ```python
 c = next(c for c in placement.caveats if c.code == "file-set-across-systems")
-c.data["systems"]      # ['gb', 'gbc'] — the answer holds for these, and states nothing about any other
+list(zip(c.data["sources"], c.data["keys"]))   # [('esde', 'gb'), ('esde', 'gbc')] — it holds for these, no other
 ```
 
 The one core where the systems disagree is mGBA, which is also the reason the records are keyed by system at all — it
@@ -1018,7 +1212,18 @@ for g in placement.file_set.groups:
     g.granularity  # whose is it: 'per-game-file' | 'per-game-files' | 'per-game-directory' | 'shared-card' | 'shared-file'
     g.role         # what is it:  'battery' | 'memory-card' | 'disk-diff' | 'high-score' | 'settings' | 'notes' | 'unknown'
     g.size_fixed   # does each file keep its size: True | False | None (not established)
+    g.slots        # the console's slots that read these files: ('1',), ('A', 'B'), () where it keeps no slots,
+                   # or None (not established)
 ```
+
+`slots` names the slots of the console that read a group's files, in the emulator's own words — a PlayStation's `1` and
+`2` (a PlayStation 2 multitap's `1B` … `2D`), Dolphin's `A` and `B`, Flycast's `A1` … `D2` — from the path the emulator
+resolves for each slot. A card group holding two slots' files is one group per slot, and two slots set to one file are
+one group read by both. A folder whose card names atlas cannot state (PCEE2's card folder it cannot list) names the
+slots switched on to open a card there. `None` says which slots read the group is not established, never that there are
+none: RPCS3's virtual memory cards, whose slot is a per-game setting atlas does not read, and PCEE2's card folder under
+a PCSX2 ini, whose multitap cards an unread setting may add. The save portability answer leaves a part kept per slot in
+such a group `unestablished` (`slots-unestablished`).
 
 `per-game-directory` says the directory itself is the unit: everything below it belongs to one game, so a sync client
 packs and moves the tree whole (Cemu's `usr/save/<save_id>` — the per-title MLC subtree — is the first). Its `dir` may
@@ -1185,18 +1390,19 @@ set to that same `dc` their names are in `files` beside the per-game VMU's.
 repeat. The settings an answer is read from can still meet one file twice — Dolphin's slot A raw card configured onto
 the path slot B's cartridge save lies at, xemu's disk image and EEPROM on one path, two DuckStation or PCSX2 slots on
 one card, MAME asked about content named `default` (its per-game `<rom_stem>.cfg` is then the shared `default.cfg`) —
-and the answer states the file once. Where every claim agreed, as two slots on one card do, that is all. Where they
-disagreed, the one group keeps a field only where every claim stated the same value — `role` is otherwise `unknown`,
-`size_fixed` is `None`, and `granularity` is `shared-file`, because a file that is not one game's alone is never synced
-as one game's — and a `file-set-claims-merged` caveat names the file (`data["dir"]`, `data["file"]`) with what the
-claims said: `roles`, `granularities` and `size_fixed`, each value once in the order the claims came, `size_fixed`
-spelled `true`, `false` or `null`. A list with one value is a field they agreed on. One name in two directories is two
-files and stays two groups: Kronos writes `<rom_stem>.ram` under both `kronos/saturn` and `kronos/stv`. A directory
-whose names are not established is one group the same way: two PCSX2 slots naming one folder card, or Dolphin's
-`GCIFolderAPath` and `GCIFolderBPath` naming one folder, state each directory once, with its `file-names-unestablished`
-once beside it and no collision named. The granularity block follows the merge too: Genesis Plus GX content named
-`4Mbit_cart` makes the per-game `<rom_stem>.brm` the shared `4Mbit_cart.brm`, and that answer's `granularity.value` and
-every alternative naming its mode say `shared-file`, the word of the one group the answer states.
+and the answer states the file once, its `slots` every slot that met on it. Where every claim agreed, as two slots on
+one card do, that is all. Where they disagreed, the one group keeps a field only where every claim stated the same value
+— `role` is otherwise `unknown`, `size_fixed` is `None`, and `granularity` is `shared-file`, because a file that is not
+one game's alone is never synced as one game's — and a `file-set-claims-merged` caveat names the file (`data["dir"]`,
+`data["file"]`) with what the claims said: `roles`, `granularities` and `size_fixed`, each value once in the order the
+claims came, `size_fixed` spelled `true`, `false` or `null`. A list with one value is a field they agreed on. One name
+in two directories is two files and stays two groups: Kronos writes `<rom_stem>.ram` under both `kronos/saturn` and
+`kronos/stv`. A directory whose names are not established is one group the same way: two PCSX2 slots naming one folder
+card, or Dolphin's `GCIFolderAPath` and `GCIFolderBPath` naming one folder, state each directory once, with its
+`file-names-unestablished` once beside it and no collision named. The granularity block follows the merge too: Genesis
+Plus GX content named `4Mbit_cart` makes the per-game `<rom_stem>.brm` the shared `4Mbit_cart.brm`, and that answer's
+`granularity.value` and every alternative naming its mode say `shared-file`, the word of the one group the answer
+states.
 
 **An observation's groups are what was found, and they describe one directory.** A declared set lists the parts a card
 states, including the ones no file has been written for yet, in the order the card states them; an observed set lists
@@ -1262,16 +1468,17 @@ sigil's id and a hole's spelling part in other ways, for Flycast and for the oth
 [`sigil-territory.md`](research/sigil-territory.md). A RomM server from 5.3.0 on runs sigil over its library during a
 scan and serves what it read on every ROM whose scan read an id: `title_id`, `save_target` (sigil's `save_id`) and
 `save_target_layout` (its `usage`) — a second way to the `save_id` without opening the ROM, though not to sigil's
-`raw_serial`, which the Cemu hole needs (§5). sigil also resolves which files under a save root belong to a game; atlas
-answers that question itself (§3 there says why), so a client takes only the id from sigil. The one place atlas states
-the rule rather than the files is Dolphin's GCI folder, where a file is a game's by bytes inside it: without a disc to
-read it names the folder, the bytes and the value to compare, and the caller reads the files; with one it compares those
-four bytes itself and names the files (the Dolphin section below). atlas's answer is not a claim about every file a core
-writes past the frontend. Of the cores sigil's table covers, three are where the two part on this: for Handy, SAME CDi
-and Nestopia on FDS, sigil's rows name files they attribute to the core itself, while atlas names only what the frontend
-writes — nothing for Handy and SAME CDi, `<stem>.srm` for Nestopia — and whether the core writes more is open (§2
-there). Where no supplier knows the id, an unfilled template still tells you the shape, the count and the directory —
-enough to recognize the files once they exist.
+`raw_serial`, the one sigil field holding both words the Cemu hole takes (§5); a low word alone is matched against the
+title directories the Cemu answer lists instead (below). sigil also resolves which files under a save root belong to a
+game; atlas answers that question itself (§3 there says why), so a client takes only the id from sigil. The one place
+atlas states the rule rather than the files is Dolphin's GCI folder, where a file is a game's by bytes inside it:
+without a disc to read it names the folder, the bytes and the value to compare, and the caller reads the files; with one
+it compares those four bytes itself and names the files (the Dolphin section below). atlas's answer is not a claim about
+every file a core writes past the frontend. Of the cores sigil's table covers, three are where the two part on this: for
+Handy, SAME CDi and Nestopia on FDS, sigil's rows name files they attribute to the core itself, while atlas names only
+what the frontend writes — nothing for Handy and SAME CDi, `<stem>.srm` for Nestopia — and whether the core writes more
+is open (§2 there). Where no supplier knows the id, an unfilled template still tells you the shape, the count and the
+directory — enough to recognize the files once they exist.
 
 **When there is no id, the names change — and atlas says so.** The emulator uses the id only if the content carries one:
 Flycast reads it from a Dreamcast disc header, and arcade content (or a disc that states none) is named after the ROM
@@ -1335,82 +1542,89 @@ answer names the folder with `file-names-unestablished` and no file names.
 
 ### Placement caveats worth branching on
 
-| Code                                       | Meaning                                                                                                                                                          |
-| ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `sorted-dir-missing`                       | `dir` does not exist yet; RetroArch creates it on first save or reverts to `fallback_dir`                                                                        |
-| `sorted-dir-uncreatable`                   | a file blocks the sorted dir — `dir` already is the unsorted root, `fallback_dir` is `None`                                                                      |
-| `dead-symlink`                             | the directory is reached through a dead link; nothing can land there                                                                                             |
-| `symlink-loop`                             | the link chain never settles (`ELOOP`); nothing can land there either — check both codes                                                                         |
-| `save-dir-unlistable`                      | the directory could not be listed (`data["path"]`): `file_set` is _unknown_, not "no saves"                                                                      |
-| `per-game-override`                        | this game's gamelist entry selects a different emulator (`data["label"]`) — ask with `content_path`                                                              |
-| `per-game-alternative-emulator`            | some games of this system select a different emulator — `data["count"]`, per label in `data["emulators"]`                                                        |
-| `per-game-overrides-present`               | games carry emulator settings files layering over this answer (`data["token"]`, `dir`, `key`, `count`)                                                           |
-| `per-game-layer-unread`                    | whether any per-game config exists was not checked (`data["dir"]`, `data["key"]`) — not "none does"                                                              |
-| `per-game-build-layer-unread`              | a per-game layer the emulator's BUILD ships, at a path the build decides — never listed, never counted                                                           |
-| `cfg-value-rejected`                       | the file sets a value the emulator cannot read, so the value it had keeps governing                                                                              |
-| `appended-config-overridden`               | an override wins a layout key a file you appended sets (`data["key"]`, `layer`, `file`) — the answer is the override's                                           |
-| `appended-config-visibility-unestablished` | whether the program's sandbox shows the appended files was not established — read as the host's paths                                                            |
-| `save-directory-visibility-unestablished`  | save folder's or working directory's sandbox visibility unknown — host-read; a cfg or override folder under `/run/user` also carries `sandbox-path-untranslated` |
-| `cwd-hidden-in-sandbox`                    | RetroDECK's sandbox shows no directory at `data["cwd"]`: RetroArch runs in `data["working_directory"]` instead                                                   |
-| `appended-config-not-read`                 | a standalone emulator reads no RetroArch config — the appended files change nothing in this answer                                                               |
-| `core-unaudited` / `core-suspect`          | no rule card for this core yet / options scan shows save-related keys nobody has verified                                                                        |
-| `core-multi-option`                        | granularity deliberately unstated — depends on options atlas does not interpret (named in it)                                                                    |
-| `filenames-content-conditional`            | the file set depends on the content: `data` carries the id-less spelling and the scope token, below                                                              |
-| `file-set-spans-roots`                     | part of the save stays under `data["dir"]` (`data["files"]`) — also in `groups` when declared                                                                    |
-| `file-names-unestablished`                 | save data lives in `data["dir"]` and its names follow from nothing atlas reads — back it up whole                                                                |
-| `file-membership-by-header`                | a file of `data["dir"]` is the game's when its bytes at `offset`, `length` long, equal the `save_id` fill or `game_code` — Dolphin's GCI folder, below           |
-| `psn-save-prefix-may-differ`               | the unit matches by a PlayStation Network id (`data["prefix"]`); the game may save under its disc release's id instead                                           |
-| `ps3-save-prefix-may-differ`               | a PS3 unit matches by the title id (`data["prefix"]`); the game names its own folders and may keep some under another id                                         |
-| `redirect-outranked`                       | this machine's configuration outranks a stated redirect route, or makes it not apply (`data["argument"]`, `data["key"]`) — below                                 |
-| `save-id-candidates`                       | the title directories the NAND holds, each spelled as the `save_id` it fills (`data["titles"]`) — below                                                          |
-| `file-set-claims-merged`                   | two parts of the answer named one file and disagreed; it is one group, `data` lists what each said                                                               |
-| `file-set-directories-unread`              | this card also writes into `data["dir"]`, which the observation did not read — not "it is empty"                                                                 |
-| `file-set-across-systems`                  | no system was named; the set holds for every system in `data["systems"]` and for no other                                                                        |
-| `core-unqueryable`                         | the core could not be queried, `library_name` unknown — `data["reason"]` says which way                                                                          |
-| `core-generation-mismatch`                 | the recorded deviation names an option this core does not register — not applied, standard frame                                                                 |
-| `core-generation-unestablished`            | the core could not be read, so its generation is unknown — the recorded deviation is not applied                                                                 |
-| `core-option-value-unestablished`          | the core fits the card, but nothing states the value governing it — not applied, standard frame                                                                  |
-| `core-options-unaudited`                   | card applied, answer unchanged: the core registers options its audit never examined (`data["added"]`)                                                            |
-| `core-mode-unestablished`                  | the card's selection rule could not decide (`data["reason"]` is a slug, below) — not applied                                                                     |
-| `option-entry-retired`                     | the options file carries a key this core generation retired — the value there stopped applying                                                                   |
-| `save-inside-content`                      | no separate save file exists: the loaded content file itself takes the writes — your call                                                                        |
-| `save-inside-image`                        | the saves live inside `data["image"]` (a disk image), laid out per `data["layout"]` — whole-file                                                                 |
-| `save-writes-discarded`                    | nothing keeps a save at all: the writes are discarded — the granularity block names the way out                                                                  |
-| `save-files-compressed`                    | RetroArch compresses the files it writes (`data["key"]`, `layer`, `file`) — those groups' `size_fixed` is false                                                  |
-| `save-files-shared-with-core`              | another core (`data["core"]`) writes its save files in the same folder, `data["dir"]` — sync or back it up once, not per core                                    |
-| `size-fixed-except-trailing-fill`          | `data["file"]` keeps its size but may grow or shrink by a trailing run of `data["fill"]` alone — below                                                           |
-| `save-root-redirected`                     | the emulator's own config routes saves to `data["path"]`, outside every root kind — do not skip                                                                  |
-| `save-root-revoked`                        | a flatpak override revokes the tree the save root lives under — writes never land here on the host                                                               |
-| `save-root-unresolvable`                   | the save trees anchor at the frontend _process's_ state (its cwd, its environment) — `data` names them                                                           |
-| `content-dir-observation`                  | the files were observed in the ROM's own directory — content files share the name, see below                                                                     |
-| `content-path-unnamed`                     | the content path names no file; no file names stated, nothing observed                                                                                           |
-| `marker-missing`                           | health: the config marker this installation is detected by is gone                                                                                               |
-| `not-set-up`                               | health: RetroDECK is installed and its marker is not there — every other answer refuses with this                                                                |
-| `marker-unreadable`                        | health: the marker exists and its bytes could not be read                                                                                                        |
-| `marker-invalid`                           | health: the marker parsed to something unusable                                                                                                                  |
-| `root-missing`                             | health: the installation's own root is not an existing directory                                                                                                 |
-| `saves-root-missing`                       | health: its saves root is not an existing directory                                                                                                              |
-| `bios-root-missing`                        | health: its BIOS folder is not an existing directory                                                                                                             |
-| `roms-root-missing`                        | health: the ROM root its frontend launches from is not an existing directory                                                                                     |
-| `roms-root-not-absolute`                   | health: ES-DE's `ROMDirectory` is not an absolute path — no ROM root to check                                                                                    |
-| `config-unreadable`                        | health: a bare RetroArch's or RetroDECK's `retroarch.cfg`, or the ES-DE settings that set the ROM root, could not be read                                        |
-| `emulator-config-missing`                  | the settings file that would name the place is not there — the place is the defaults', not a reading (see below)                                                 |
-| `companion-config-missing`                 | health: EmuDeck's claimed `org.libretro.RetroArch` config is gone or broken                                                                                      |
-| `catalogue-invalid`                        | health: an `es_systems.xml` ES-DE refuses its whole catalogue load on — no systems run                                                                           |
-| `content-tree-unwired`                     | health: a texture/mods hub tree exists that no emulator-side link reaches — filed content is lost                                                                |
-| `unverified-version`                       | the rule card was never verified against this emulator version                                                                                                   |
-| `arrangement-unverified`                   | this arrangement has never been observed live — the answer is derived (see above)                                                                                |
-| `arrangement-version-drifted`              | it was observed, on another version than this machine runs — re-verification pending                                                                             |
-| `sandbox-path-untranslated`                | a configured path exists only inside the emulator's Flatpak sandbox; nothing there was read                                                                      |
-| `entry-format-unclaimed`                   | launchable: the running core does not claim this format — attempted, never refused                                                                               |
-| `archive-contents-unread`                  | launchable: RetroArch opens the container and picks by the core's claims — the inside is unread                                                                  |
-| `entry-format-unestablished`               | launchable: what the running entry reads was never established — not the same as "refuses"                                                                       |
-| `entry-format-content-unread`              | launchable: the running entry's loader takes the extension and then reads the content, which atlas does not                                                      |
-| `entry-format-build-dependent`             | launchable: the builds the running entry's loader card serves disagree on this extension — neither a take nor a refusal holds                                    |
-| `emulator-list-derived`                    | the entries/systems come from the installed cores' own `.info`, not a catalogue — no launch command                                                              |
-| `platform-unmapped`                        | the asked id or system corresponds to no platform knowledge — don't invent a folder from the raw id                                                              |
-| `platform-unknown`                         | a catalogue's `<platform>` token is outside the platform vocabulary — ES-DE warns and drops it too                                                               |
-| `platform-scraping-ignored`                | the catalogue tags this system `ignore` — a deliberate opt-out, not a missing tag                                                                                |
+| Code                                       | Meaning                                                                                                                                                                                                  |
+| ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `sorted-dir-missing`                       | `dir` does not exist yet; RetroArch creates it on first save or reverts to `fallback_dir`                                                                                                                |
+| `sorted-dir-uncreatable`                   | a file blocks the sorted dir — `dir` already is the unsorted root, `fallback_dir` is `None`                                                                                                              |
+| `dead-symlink`                             | the directory is reached through a dead link; nothing can land there                                                                                                                                     |
+| `symlink-loop`                             | the link chain never settles (`ELOOP`); nothing can land there either — check both codes                                                                                                                 |
+| `save-dir-unlistable`                      | the directory could not be listed (`data["path"]`): `file_set` is _unknown_, not "no saves"                                                                                                              |
+| `per-game-override`                        | this game's gamelist entry selects a different emulator (`data["label"]`) — ask with `content_path`                                                                                                      |
+| `per-game-alternative-emulator`            | some games of this system select a different emulator — `data["count"]`, per label in `data["emulators"]`                                                                                                |
+| `per-game-overrides-present`               | games carry emulator settings files layering over this answer (`data["token"]`, `dir`, `key`, `count`)                                                                                                   |
+| `per-game-layer-unread`                    | whether any per-game config exists was not checked (`data["dir"]`, `data["key"]`) — not "none does"                                                                                                      |
+| `per-game-build-layer-unread`              | a per-game layer the emulator's BUILD ships, at a path the build decides — never listed, never counted                                                                                                   |
+| `cfg-value-rejected`                       | the file sets a value the emulator cannot read, so the value it had keeps governing                                                                                                                      |
+| `appended-config-overridden`               | an override wins a layout key a file you appended sets (`data["key"]`, `layer`, `file`) — the answer is the override's                                                                                   |
+| `appended-config-visibility-unestablished` | whether the program's sandbox shows the appended files was not established — read as the host's paths                                                                                                    |
+| `save-directory-visibility-unestablished`  | save folder's or working directory's sandbox visibility unknown — host-read; a cfg or override folder under `/run/user` also carries `sandbox-path-untranslated`                                         |
+| `cwd-hidden-in-sandbox`                    | RetroDECK's sandbox shows no directory at `data["cwd"]`: RetroArch runs in `data["working_directory"]` instead                                                                                           |
+| `appended-config-not-read`                 | a standalone emulator reads no RetroArch config — the appended files change nothing in this answer                                                                                                       |
+| `core-unaudited` / `core-suspect`          | no rule card for this core yet / options scan shows save-related keys nobody has verified                                                                                                                |
+| `core-multi-option`                        | granularity deliberately unstated — depends on options atlas does not interpret (named in it)                                                                                                            |
+| `filenames-content-conditional`            | the file set depends on the content: `data` carries the id-less spelling and the scope token, below                                                                                                      |
+| `file-set-spans-roots`                     | part of the save stays under `data["dir"]` (`data["files"]`) — also in `groups` when declared                                                                                                            |
+| `file-names-unestablished`                 | save data lives in `data["dir"]` and its names follow from nothing atlas reads — back it up whole                                                                                                        |
+| `file-membership-by-header`                | a file of `data["dir"]` is the game's when its bytes at `offset`, `length` long, equal the `save_id` fill or `game_code` — Dolphin's GCI folder, below                                                   |
+| `psn-save-prefix-may-differ`               | the unit matches by a PlayStation Network id (`data["prefix"]`); the game may save under its disc release's id instead                                                                                   |
+| `ps3-save-prefix-may-differ`               | a PS3 unit matches by the title id (`data["prefix"]`); the game names its own folders and may keep some under another id                                                                                 |
+| `redirect-outranked`                       | this machine's configuration outranks a stated redirect route, or makes it not apply (`data["argument"]`, `data["key"]`) — below                                                                         |
+| `save-id-candidates`                       | the title directories the NAND or MLC holds, each spelled as the `save_id` it fills (`data["titles"]`) — below                                                                                           |
+| `file-set-claims-merged`                   | two parts of the answer named one file and disagreed; it is one group, `data` lists what each said                                                                                                       |
+| `file-set-directories-unread`              | this card also writes into `data["dir"]`, which the observation did not read — not "it is empty"                                                                                                         |
+| `file-set-across-systems`                  | no system was named; the set holds for every system `data["sources"]` and `data["keys"]` name and for no other                                                                                           |
+| `save-record-ambiguous`                    | the system asked stands for several ES-DE systems, and core `data["core"]`'s record states different files for the ones it holds (`data["sources"]`, `data["keys"]`), so no file set is applied          |
+| `save-record-partial`                      | the system asked stands for several ES-DE systems, and core `data["core"]`'s record holds no entry for `data["sources"]` / `data["keys"]`: the set is the held ones' files, and states nothing for these |
+| `save-record-unrecorded`                   | core `data["core"]`'s record holds no entry for the system asked (`data["source"]` and `data["key"]`, or `data["sources"]` and `data["keys"]` for several pairs), so no file set is applied              |
+| `core-unqueryable`                         | the core could not be queried, `library_name` unknown — `data["reason"]` says which way                                                                                                                  |
+| `core-generation-mismatch`                 | the recorded deviation names an option this core does not register — not applied, standard frame                                                                                                         |
+| `core-generation-unestablished`            | the core could not be read, so its generation is unknown — the recorded deviation is not applied                                                                                                         |
+| `core-option-value-unestablished`          | the core fits the card, but nothing states the value governing it — not applied, standard frame                                                                                                          |
+| `core-options-unaudited`                   | card applied, answer unchanged: the core registers options its audit never examined (`data["added"]`)                                                                                                    |
+| `core-mode-unestablished`                  | the card's selection rule could not decide (`data["reason"]` is a slug, below) — not applied                                                                                                             |
+| `option-entry-retired`                     | the options file carries a key this core generation retired — the value there stopped applying                                                                                                           |
+| `save-inside-content`                      | no separate save file exists: the loaded content file itself takes the writes — your call                                                                                                                |
+| `save-inside-image`                        | the saves live inside `data["image"]` (a disk image), laid out per `data["layout"]` — whole-file                                                                                                         |
+| `save-writes-discarded`                    | nothing keeps a save at all: the writes are discarded — the granularity block names the way out                                                                                                          |
+| `save-files-compressed`                    | RetroArch compresses the files it writes (`data["key"]`, `layer`, `file`) — those groups' `size_fixed` is false                                                                                          |
+| `save-files-shared-with-core`              | another core (`data["core"]`) writes its save files in the same folder, `data["dir"]` — sync or back it up once, not per core                                                                            |
+| `size-fixed-except-trailing-fill`          | `data["file"]` keeps its size but may grow or shrink by a trailing run of `data["fill"]` alone — below                                                                                                   |
+| `save-root-redirected`                     | the emulator's own config routes saves to `data["path"]`, outside every root kind — do not skip                                                                                                          |
+| `save-root-revoked`                        | a flatpak override revokes the tree the save root lives under — writes never land here on the host                                                                                                       |
+| `save-root-unresolvable`                   | the save trees anchor at the frontend _process's_ state (its cwd, its environment) — `data` names them                                                                                                   |
+| `content-dir-observation`                  | the files were observed in the ROM's own directory — content files share the name, see below                                                                                                             |
+| `content-path-unnamed`                     | the content path names no file; no file names stated, nothing observed                                                                                                                                   |
+| `marker-missing`                           | health: the config marker this installation is detected by is gone                                                                                                                                       |
+| `not-set-up`                               | health: RetroDECK is installed and its marker is not there — every other answer refuses with this                                                                                                        |
+| `marker-unreadable`                        | health: the marker exists and its bytes could not be read                                                                                                                                                |
+| `marker-invalid`                           | health: the marker parsed to something unusable                                                                                                                                                          |
+| `root-missing`                             | health: the installation's own root is not an existing directory                                                                                                                                         |
+| `saves-root-missing`                       | health: its saves root is not an existing directory                                                                                                                                                      |
+| `bios-root-missing`                        | health: its BIOS folder is not an existing directory                                                                                                                                                     |
+| `roms-root-missing`                        | health: the ROM root its frontend launches from is not an existing directory                                                                                                                             |
+| `roms-root-not-absolute`                   | health: ES-DE's `ROMDirectory` is not an absolute path — no ROM root to check                                                                                                                            |
+| `config-unreadable`                        | health: a bare RetroArch's or RetroDECK's `retroarch.cfg`, or the ES-DE settings that set the ROM root, could not be read                                                                                |
+| `emulator-config-missing`                  | the settings file that would name the place is not there — the place is the defaults', not a reading (see below)                                                                                         |
+| `companion-config-missing`                 | health: EmuDeck's claimed `org.libretro.RetroArch` config is gone or broken                                                                                                                              |
+| `catalogue-invalid`                        | health: an `es_systems.xml` ES-DE refuses its whole catalogue load on — no systems run                                                                                                                   |
+| `content-tree-unwired`                     | health: a texture/mods hub tree exists that no emulator-side link reaches — filed content is lost                                                                                                        |
+| `unverified-version`                       | the rule card was never verified against this emulator version                                                                                                                                           |
+| `arrangement-unverified`                   | this arrangement has never been observed live — the answer is derived (see above)                                                                                                                        |
+| `arrangement-version-drifted`              | it was observed, on another version than this machine runs — re-verification pending                                                                                                                     |
+| `sandbox-path-untranslated`                | a configured path exists only inside the emulator's Flatpak sandbox; nothing there was read                                                                                                              |
+| `entry-format-unclaimed`                   | launchable: the running core does not claim this format — attempted, never refused, and unestablished                                                                                                    |
+| `archive-contents-unread`                  | launchable: RetroArch opens the container and picks by the core's claims — the inside is unread                                                                                                          |
+| `entry-format-unestablished`               | launchable: what the running entry reads was never established — not the same as "refuses"                                                                                                               |
+| `entry-format-content-unread`              | launchable: the running entry's loader takes the extension and then reads the content, which atlas does not                                                                                              |
+| `entry-format-build-dependent`             | launchable: the builds the running entry's loader card serves disagree on this extension — neither a take nor a refusal holds                                                                            |
+| `emulator-list-derived`                    | the entries/systems come from the installed cores' own `.info`, not a catalogue — no launch command                                                                                                      |
+| `platform-unmapped`                        | the asked id or system corresponds to no platform knowledge — don't invent a folder from the raw id                                                                                                      |
+| `platform-source-unknown`                  | the asked pair names a source the platform table does not include — check the source name against the listed ones                                                                                        |
+| `platform-excluded`                        | the source has the asked key and the table places it on no system on purpose — `reason` says why                                                                                                         |
+| `platform-parts-unestablished`             | the pairs share the system only through different parts or overlaps of it, which the table cannot compare — `sources` and `keys` name those pairs                                                        |
+| `platform-version-unapplied`               | a version was not applied: a bare folder pair names no single source, and an own-source pair is read live, never through the table                                                                       |
+| `platform-unknown`                         | a catalogue's `<platform>` token is outside the platform vocabulary — ES-DE warns and drops it too                                                                                                       |
+| `platform-scraping-ignored`                | the catalogue tags this system `ignore` — a deliberate opt-out, not a missing tag                                                                                                                        |
 
 Two of those codes state per-game facts from different places, and they are distinct codes on purpose (#311).
 `per-game-alternative-emulator` is a statement about the **frontend**: some games of this system select a different
@@ -1432,28 +1646,37 @@ then read the key. A test holds this: every `(code, key)` in the conformance cor
 
 - **a string** — one value, e.g. `dir`, `core`, `count`;
 - **a list** — several values, in the order this answer states them;
-- **an object** — one string said about each of several subjects, at five pairs and only there:
+- **an object** — one string said about each of several subjects, at seven pairs and only there:
   `per-game-alternative-emulator`'s `emulators` (each selected emulator label to how many games select it),
-  `core-mode-unestablished`'s `options` (each option key to the value read for it), and `firmware-search-candidates`'s
-  `readings`, `images` and `image_regions`, each keyed by the path of a file the BIOS search kept. That last key is not
-  spelled `regions` precisely because three codes already spell `regions` as a list, and one key name never carries two
-  shapes.
+  `core-mode-unestablished`'s `options` (each option key to the value read for it), `firmware-search-candidates`'s
+  `readings`, `images` and `image_regions`, each keyed by the path of a file the BIOS search kept,
+  `save-part-unestablished`'s `cartridges` (each cartridge kind to the verdict for it), and
+  `platform-source-version-differs`'s `pins` (each project a platform table column is read from to its pinned version).
+  `image_regions` is not spelled `regions` precisely because other codes already spell `regions` as a list: no new key
+  takes a name another code already gives a different shape. The names that already do are listed in the test that holds
+  this.
 
 A list is a JSON array, never a string you split on `", "`, and a one-element list is still an array — MAME's
 `per-game-layer-unread.key` names a single ini setting and spells it `["state_directory"]`, because its siblings under
 that code name several and a client must not have to test the type first. The save side spells these pairs as lists:
 `filenames-content-conditional`'s `files` and `files_without_save_id`, `file-set-spans-roots.files`,
-`file-set-across-systems.systems`, `core-mode-unestablished`'s `users` / `skipped` / `unestablished`,
-`per-game-layer-unread`'s `key` / `files` / `unlistable`, `per-game-overrides-present.key`,
+`file-set-across-systems`'s, `save-record-ambiguous`'s and `save-record-partial`'s `sources` / `keys` (and
+`save-record-unrecorded`'s, where several pairs were asked), `core-mode-unestablished`'s `users` / `skipped` /
+`unestablished`, `per-game-layer-unread`'s `key` / `files` / `unlistable`, `per-game-overrides-present.key`,
 `per-game-build-layer-unread.key`, `core-multi-option.options`, `core-generation-mismatch.options`,
 `core-mode-unestablished.members`, `core-options-unaudited`'s `added` and `removed`, `unverified-version.missing` and
 `patch-formats-unestablished.formats`. The firmware side spells `regions` (on `firmware-path-names-no-file`,
 `firmware-search-unverified` and `core-mode-unestablished`), `core-mode-unestablished.unstated`,
 `firmware-declaration-unread.declared`, `firmware-directory-holds-no-image.paths`,
-`firmware-scan-incomplete.unreadable`, `files` (on `core-without-systemname`, `system-not-in-catalogue` and
-`system-assignment-derived`), `system-assignment-may-hide-cores.cores` and `database` on both `core-without-systemname`
-and `system-assignment-derived`. Order is contractual: it is the order the answer states, and two caveats naming the
-same names in different orders are two statements.
+`firmware-scan-incomplete.unreadable`, `files` (on `core-without-systemname` and `system-assignment-derived`),
+`system-assignment-may-hide-cores.cores`, the parallel `sources` and `keys` naming several systems or pairs (on
+`firmware-core-substitute`, `system-ambiguous`, `system-unanimous` and `system-pairs-conflict`, as
+`file-set-across-systems` and `save-record-ambiguous` and `save-record-partial` name them on the save side and
+`platform-parts-unestablished` on the platform side, and on the refusals `standalone-unsupported`,
+`standalone-variant-unestablished` and `core-file-foreign` an entry of a shared answer states for every candidate in
+place of `source` and `key`, #784 D69) and `database` on both `core-without-systemname` and `system-assignment-derived`.
+Order is contractual: it is the order the answer states, and two caveats naming the same names in different orders are
+two statements.
 
 An empty list and an absent key are different answers, and which a pair gives is fixed. `[]` says this answer states no
 names under that key; whether none exist, none were read, or a listing failed is the code's business and the message's,
@@ -2040,10 +2263,20 @@ Three more cards follow the same shapes. PPSSPP keeps a game's saves in folders 
 `settings.xml`, and the answer says so when it sees one) — with `needs: ('save_id',)`, granularity `per-game-directory`,
 and the caveat spelling the fill (the title id, high then low word, each 8 lowercase hex digits, as two path segments)
 with its citation. That unit is what a per-game sync client moves whole — the directory-based save shape
-rommapp/romm#3866 asks for. xemu is the boundary case: every game's save lives **inside** the emulated Xbox hard disk,
-so the answer names the image as one shared file and `save-inside-image` carries the inside layout machine-readably
-(`data["layout"]` is `UDATA/<title id>`) — a file-level client backs the image up whole or leaves it, a tool that parses
-FATX has the layout stated instead of rediscovered, and per-game sync is honestly not on offer from outside.
+rommapp/romm#3866 asks for. Beside the hole rides `save-id-candidates`, the Wii answer's listing (above) over
+`usr/save`: every title directory the tree holds, spelled `"<hi>/<lo>"`. Cemu creates a title's `usr/save/<hi>/<lo>/`
+when the title initialises its save library, before its first save (`nn_save.cpp:305-336` at 2.6), under the base
+title's id — an update's or a DLC's resolves to it — so a game is `00050000`, a demo `00050002`, and the three
+`00050010` entries Cemu creates when it sets up the MLC are Mii Maker's. An executable launched bare, outside an
+installed title, runs under a placeholder id, high word `ffffffff` and low word a hash of the executable
+(`CafeSystem.cpp:830`), so it is listed as `fffffff3/<hash>`: the save library clears two bits of the high word
+(`nn_save.cpp:326`). A game whose low word equals that hash only leaves the answer ambiguous. A caller holding a Wii U
+title's low word alone — RomM's `save_target` does — matches it against `titles`: one entry fills the hole, two leave it
+ambiguous, none means no title of that word set up its save here. xemu is the boundary case: every game's save lives
+**inside** the emulated Xbox hard disk, so the answer names the image as one shared file and `save-inside-image` carries
+the inside layout machine-readably (`data["layout"]` is `UDATA/<title id>`) — a file-level client backs the image up
+whole or leaves it, a tool that parses FATX has the layout stated instead of rediscovered, and per-game sync is honestly
+not on offer from outside.
 
 Vita3K's tree hangs off one key, `pref-path`, with saves at `ux0/user/<user>/savedata` — the same per-user shape as
 RPCS3, and an empty `pref-path` is a refusal rather than a guess, because the emulator falls back to a default it
@@ -2411,6 +2644,92 @@ and the entry's catalogue-status and `per-game-override` caveats, because a game
 emulator for this game is a statement about emulator identity — "Cemu has no savestates" needs the rider that Cemu may
 not be what runs.
 
+## Does the save carry over to another emulator? — `save_portability`
+
+The save questions say where one entry keeps a game's save. When a game moves from one entry of a system to another, the
+question is whether the second reads what the first wrote. Ask it of the two entries by their catalogue labels — the
+`source` wrote the save, the `target` would read it:
+
+```python
+answer = install.save_portability("psx", source="Beetle PSX", target="SwanStation", content_path=rom)
+answer.verdict         # 'not-readable' — the most severe of the parts
+for part in answer.parts:
+    part.memory, part.slot   # ('memory-card', '1'), then ('memory-card', '2')
+    part.region              # None — a word of atlas.SAVE_REGIONS where an emulator keeps a memory per region
+    part.verdict             # 'same-files', then 'not-readable'
+    part.source_group        # the source's file group for this part, as its save answer states it
+    part.target_group        # the target's, or None where the target keeps no such part
+    part.moves               # on 'same-data': which of 'directory', 'name', 'granularity' differ
+```
+
+One verdict per part, because a save has parts that do not travel alike: Beetle PSX's first card is the same
+`<rom_stem>.srm` SwanStation reads, and its second card has nowhere to go while SwanStation keeps no second card. The
+summary is the most severe part, so it never says the save carries over whole when a part is lost. The verdicts, from
+the mildest:
+
+- `same-files` — the target reads the source's files where they lie, under their names.
+- `same-data` — the same data, once placed or named as the target's own save answer names it; `moves` says what differs.
+  `granularity` among them means one side keeps the part shared by every game and the other per game: copying one game's
+  card over a shared one overwrites every other game's saves in it.
+- `convertible` — the target reads it only after a conversion a source states: PCSX2's folder card into a file card, or
+  a card RetroArch wrote compressed (`save_file_compression`) toward an emulator that opens the file itself.
+- `unestablished` — nothing atlas read at a build it confirmed here settles it; the caveats say why.
+- `not-readable` — the target keeps no such part in its live mode, or RetroArch loads the source's bytes as they are
+  into a part the target keeps in another layout.
+
+Both entries' save questions are asked with the `content_path`, `cwd` and `appendconfig` you pass, so the live mode each
+one reads — Kronos's Beetle-saves switch, LRPS2's card mode, DuckStation's card types — decides the parts. A verdict
+holds only where the machine names the build the emulators' sources were read at; elsewhere the part is `unestablished`
+with `save-format-build-unconfirmed`, and its groups are still stated.
+
+On the Game Boy a part can be laid out differently by the cartridge's kind — mGBA packs an MBC2 cartridge's RAM its own
+way — or a core may not run that kind at all, or no read establishes its layout for a kind, and atlas does not read the
+cartridge. Such a part is `unestablished` (a kind nobody read is `unestablished` too, never folded into the others), and
+its `save-part-unestablished` caveat (`reason` `layout-differs-by-cartridge`) states what holds per kind, each a word of
+`atlas.CARTRIDGE_STATEMENTS` — a verdict, or `no-game-data`:
+
+```python
+answer = install.save_portability("gb", source="Gambatte", target="mGBA", content_path=rom)
+caveat = next(c for c in answer.caveats if c.code == atlas.CAVEAT_SAVE_PART_UNESTABLISHED)
+caveat.data["cartridges"]        # {'mbc2': 'not-readable'} — keyed by a word of atlas.CARTRIDGE_KINDS
+caveat.data["other_cartridges"]  # 'same-files' — every kind the mapping does not name
+```
+
+A cartridge clock exists only on the kinds in `atlas.CLOCK_CARTRIDGE_KINDS`, so a clock part's caveat says
+`no-game-data` for every other kind: there is no clock there, and nothing of the game is lost with it.
+
+On the Nintendo DS each emulator sizes a game's save its own way — a melonDS build by the save type its ROM list gives
+the game's code, DeSmuME by how far the game writes — and atlas reads no game code, so two entries that size it apart
+leave the part `unestablished`, with `save-part-unestablished` (`reason` `save-length-differs-by-game`) naming each
+side's way — two lengths agree only where the rule and the revision do:
+
+```python
+answer = install.save_portability("nds", source="melonDS", target="melonDS DS", content_path=rom)
+caveat = next(c for c in answer.caveats if c.code == atlas.CAVEAT_SAVE_PART_UNESTABLISHED)
+caveat.data["source_length"]           # 'rom-list' — a word of atlas.SAVE_LENGTH_RULES
+caveat.data["source_length_revision"]  # '7a3c11f' — melonDS 0.9.3's list
+caveat.data["target_length_revision"]  # 'f6692df' — the list of the melonDS that melonDS DS builds
+```
+
+The two DeSmuME builds size it alike and keep the same `.dsv`, so between them the save is `same-data`.
+
+Dolphin keeps a GameCube card per region, so each region is a part of its own, named by `part.region` (a word of
+`atlas.SAVE_REGIONS`, `None` where an emulator keeps one memory for every region), and pairs with the target's card of
+the same slot and region:
+
+```python
+answer = install.save_portability("gc", source="Dolphin (Standalone)", target="Dolphin", content_path=rom)
+[(part.slot, part.region, part.verdict) for part in answer.parts]
+# [('A', 'USA', 'same-data'), ('A', 'EUR', 'same-data'), ('A', 'JAP', 'same-data')]
+```
+
+Content that names no region in its header (a `.dol` or `.elf`) runs in each Dolphin's fallback region, which atlas does
+not read, so asked with such a `content_path` every card part is `unestablished` (`reason` `region-not-in-content`). A
+raw card and a GCI folder convert into each other through Dolphin's memory-card manager (`convertible`); a Wii title's
+save is its data directory in the NAND (`internal-storage`). The records cover the PlayStation, PlayStation 2, Saturn,
+Game Boy, Game Boy Color, Nintendo DS, GameCube and Wii entries so far; every other pair answers `unestablished` with
+`save-format-unrecorded`. The evidence is in `docs/research/save-portability.md`.
+
 ## Where do texture packs go?
 
 `texture_pack_location` answers where one emulator, configured as it is, reads replacement textures from — the directory
@@ -2501,7 +2820,7 @@ Windows build under Proton, or a flatpak the table names no app id for (EmuDeck 
 PCSX2 and RPCS3 as AppImages, so none is established for them) — refuses with `standalone-variant-unestablished` and the
 variant in `data`, which is a different instruction from "this emulator is not covered".
 
-Four ways this question answers with `Unresolved` instead of a directory, and each is a different instruction — the rows
+Five ways this question answers with `Unresolved` instead of a directory, and each is a different instruction — the rows
 that read a configuration add two more, below the table:
 
 | Code                               | Meaning                                                                                                             |
@@ -2510,14 +2829,15 @@ that read a configuration add two more, below the table:
 | `standalone-unsupported`           | a standalone emulator whose directory is named only in its own config, so no card covers it                         |
 | `standalone-variant-unestablished` | the card covers it, but nothing establishes which tree the launch's binary reads (EmuDeck; `data.variant` names it) |
 | `texture-wiring-unestablished`     | atlas carries no texture wiring for this core                                                                       |
+| `system-ambiguous`                 | an entry of a shared answer whose candidates' entries answer differently (`data.sources`, `data.keys`)              |
 
-The last is a statement about atlas, never about the emulator. It does **not** say the emulator has no texture-pack
-feature; most cores are simply outside the packaged knowledge. Where the directory is a configuration value (PCSX2,
-DuckStation), the config read itself can refuse the way the save routes' reads do: a settings file that exists and
-cannot be read is `emulator-config-unreadable`, and one that reads fine but states an absolute directory only the
-emulator's sandbox can spell is `emulator-config-path-untranslatable` with the stated value in `data.path` — a
-sandbox-spelled value is translated to its host spelling where the map knows one, refused where it does not, and never
-stated verbatim as if this host could read it.
+`texture-wiring-unestablished` is a statement about atlas, never about the emulator. It does **not** say the emulator
+has no texture-pack feature; most cores are simply outside the packaged knowledge. Where the directory is a
+configuration value (PCSX2, DuckStation), the config read itself can refuse the way the save routes' reads do: a
+settings file that exists and cannot be read is `emulator-config-unreadable`, and one that reads fine but states an
+absolute directory only the emulator's sandbox can spell is `emulator-config-path-untranslatable` with the stated value
+in `data.path` — a sandbox-spelled value is translated to its host spelling where the map knows one, refused where it
+does not, and never stated verbatim as if this host could read it.
 
 Three caveats are this question's own:
 
@@ -2599,7 +2919,7 @@ of that emulator make. Where no `settings.ini` exists on either candidate, the a
 and says so with `core-mode-unestablished` — the same word the save route uses, so the two never disagree about what is
 unknown.
 
-Four ways this question answers with `Unresolved` instead of a directory, and the row that reads a configuration adds
+Five ways this question answers with `Unresolved` instead of a directory, and the row that reads a configuration adds
 two more, below the table:
 
 | Code                               | Meaning                                                                                                            |
@@ -2608,6 +2928,7 @@ two more, below the table:
 | `standalone-unsupported`           | a standalone emulator whose mod directory is named only in its own config (MAME's `pluginspath`)                   |
 | `standalone-variant-unestablished` | the card covers it, but which tree the launch's binary reads is not established (EmuDeck; `data.variant` names it) |
 | `mod-wiring-unestablished`         | atlas carries no mod wiring for this core — a statement about atlas, never about the emulator                      |
+| `system-ambiguous`                 | an entry of a shared answer whose candidates' entries answer differently (`data.sources`, `data.keys`)             |
 
 Where the tree hangs off a configuration value (DuckStation), the config read itself can refuse with the texture
 question's own two codes: a `settings.ini` that exists and cannot be read is `emulator-config-unreadable` — refused
@@ -2720,7 +3041,7 @@ entry = answer.entries[0]          # the effective default (per-game altemulator
 entry.label, entry.kind            # 'Mupen64Plus-Next', 'libretro' — one of the three words below
 entry.core_so                      # 'mupen64plus_next_libretro.so' — None on the other two kinds, which load no core
 entry.emulator                     # 'mupen64plus_next_libretro.so' — the identity, on every entry that has one
-entry.system                       # 'n64' — an entry says what it launches, wherever it travels
+entry.system                       # ('esde', 'n64') — an entry says what it launches, wherever it travels
 entry.declared_index               # 0 — where the layer that declared the system put it, promotion aside
 entry.selection                    # why it is first, when a user promoted it — None for declared order
 entry.availability                 # 'startable' — whether the frontend finds what it launches
@@ -2755,7 +3076,10 @@ Such an entry carries this caveat, with the file's own name in it — beside wha
 a game's `altemulator` also speaks about carries two:
 
 ```json
-{ "code": "core-file-foreign", "data": { "core_file": "citra_libretro.dll", "label": "Citra", "system": "n3ds" } }
+{
+  "code": "core-file-foreign",
+  "data": { "core_file": "citra_libretro.dll", "label": "Citra", "source": "esde", "key": "n3ds" }
+}
 ```
 
 Where you meet the same code, and what it replaces:
@@ -2773,8 +3097,7 @@ Where you meet the same code, and what it replaces:
 - the **firmware inventory** lists no such row, and carries no caveat of that code either, so the row leaves no trace
   there: the inventory carries installed cores and carded standalone emulators, and this is neither — exactly as an
   un-carded standalone row is neither. Ask `firmware_for_system` for the row;
-- `launchable` answers `entry-not-accepted` and states the code: the system's accept-list is the union over every entry
-  and can say yes while the entry that would run takes no file at all, which is the split that verdict exists for. The
+- `launchable` answers `entry-not-accepted` and states the code: the entry that would run takes no file at all. The
   refusal is established from the command rather than from a loader, so no format word is stated, and `alternatives`
   names the sibling rows established to read the file. This is the one answer that carries the code **twice**, in
   `caveats` and again in `entry.caveats` with the same data, and the two are different statements about one row: at
@@ -2845,10 +3168,12 @@ machine and one of the two you may act on as "nothing here":
 
 `sealed` and `exclusive` are the two of the five that also accompany real entries, and they hedge in opposite
 directions. On an EmuDeck machine with ES-DE, a system EmuDeck's own `custom_systems` overlay declares answers fully
-(ES-DE's merge replaces a same-name bundled system entirely), and `sealed` says the frontend may declare more systems
-than the answer can list. `exclusive` says the opposite: a document-level `<loadExclusive/>` in the custom
-`es_systems.xml` makes ES-DE skip the bundled file wholesale, so the enumeration you got is the complete catalogue in
-force — on EmuDeck it replaces `sealed`, because nothing sealed away applies.
+(ES-DE's merge replaces a same-name bundled system entirely; an overlay declaration ES-DE skips replaces nothing: where
+the bundled layer is read its declaration is the system, and while it is sealed the system is answered as one the
+readable layers do not declare), and `sealed` says the frontend may declare more systems than the answer can list.
+`exclusive` says the opposite: a document-level `<loadExclusive/>` in the custom `es_systems.xml` makes ES-DE skip the
+bundled file wholesale, so the enumeration you got is the complete catalogue in force — on EmuDeck it replaces `sealed`,
+because nothing sealed away applies.
 
 `sealed` is also capability-dependent since the AppImage reader landed: atlas opens the AppImage's embedded
 `es_systems.xml` itself (a pure-stdlib squashfs walk, `atlas.squashfs`) wherever the runtime has the image's codec —
@@ -2886,8 +3211,13 @@ could declare a different list. The entries are otherwise real: `core_so` names 
 enumeration is where the entry came from, so the identity stands with no command to read it out of), the label is the
 core's own `corename`, and the entry routes work — `entry.savefile_location(...)` answers, because a derived entry is a
 core and the core question was always answerable there. `systems()` on these arrangements lists the systems the cores
-file under, marked the same way. What stays unchanged: `launchable` (the accept-list is catalogue knowledge), and a
-system the readable EmuDeck layers _do_ declare (the catalogue's own answer, never overridden by a derivation).
+file under, marked the same way. What stays unchanged: `launchable` (with no frontend there is no entry that decides
+which core runs, issue #783), and a system the readable EmuDeck layers _do_ declare (the catalogue's own answer, never
+overridden by a derivation). RetroDECK, and EmuDeck where ES-DE is on the disk, derive the entries of a system they name
+by a cited pair the same way, since no ES-DE catalogue declares one (#784 D57): `emulators_for` lists them,
+`launch_command` names the first and no command, and `launchable` stays `unknown` with `emulator-list-derived` beside
+it. The catalogue's status (sealed, exclusive, unreadable) does not ride these answers, as it rides no firmware answer
+for such a system; RetroDECK's `systems()` lists the catalogue's systems alone.
 
 `unavailable` is a statement about the machine; `unestablished` and `sealed` are statements about atlas, and a client
 that renders either as an absence is telling its user something nobody checked. `exclusive` is a statement about the
@@ -2929,8 +3259,9 @@ else:
 
 Always handle the `Unresolved` branch: standalone emulators (DuckStation, PCSX2-SA, …) are catalogued but outside the
 resolver's coverage, and pretending otherwise is exactly what atlas refuses to do. The entry route refuses on one more
-code than that — `core-not-installed`, when the catalogue names a libretro core this installation does not have — so
-match on the code rather than assuming which refusal you got.
+code than that — `core-not-installed`, when the catalogue names a libretro core this installation does not have — and an
+entry of a shared answer on one more, `system-ambiguous`, where its candidates' entries answer differently; so match on
+the code rather than assuming which refusal you got.
 
 `standalone-unsupported` is one word on both routes: the placement route answers it as the `Unresolved` code above, and
 the firmware route as a caveat on a core whose `declaration` is `"unsupported"`. Both say the same thing — the emulator
@@ -3138,17 +3469,17 @@ Every value other than `startable` comes with **exactly one** reason caveat on t
 the catalogue's own first and the launch answer's last. Read any value you do not know as `unestablished`: a later
 release adds words (`needs-setup` is the next one), and that reading stays correct.
 
-| reason code                     | verdict         | `data`                                                                                                  | what to do                                                                                                                                                                                                                                                                                                                  |
-| ------------------------------- | --------------- | ------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `emulator-not-found`            | `not-installed` | `emulator_token`, `searched` (the rule entries as written, in order)                                    | say the emulator is not installed; `searched` is where the frontend looked                                                                                                                                                                                                                                                  |
-| `program-not-found`             | `not-installed` | `program` (the command's first word as written), `searched` (the directories it was tried in, in order) | a command without an emulator token names a program the frontend finds neither as a file nor on its `PATH`; `PLACEHOLDER`, the catalogues' word for a system with no Linux emulator, answers this way, and `program` is how a client recognises it                                                                          |
-| `launcher-script-missing`       | `not-installed` | `path` (the script as the command writes it)                                                            | an EmuDeck `/bin/bash <script>` row whose script is not there — no file, a dead link or a directory; bash is found, the launch fails at the script                                                                                                                                                                          |
-| `core-not-installed`            | `not-installed` | `core_so`, `searched` (the corepath entries as written, in order)                                       | say the core is missing — the same code the placement routes use                                                                                                                                                                                                                                                            |
-| `emulator-rules-missing`        | `unestablished` | `emulator_token`                                                                                        | the frontend itself refuses ("missing find rules"); where it would look is written nowhere                                                                                                                                                                                                                                  |
-| `core-rules-missing`            | `unestablished` | `core_token` (the `%CORE_X%` token, `RETROARCH`)                                                        | the same for the core: no layer defines the core, or the one that does gives it no corepath entries                                                                                                                                                                                                                         |
-| `find-rules-unreadable`         | `unestablished` | `layer`: `bundled`                                                                                      | the bundled rules — the shipped file, or the `resources/` copy that stands in for it — could not be read or parsed, so what the frontend searches is unknown                                                                                                                                                                |
-| `launch-path-unestablished`     | `unestablished` | `path`                                                                                                  | the lookup reached a path atlas cannot see the way the frontend sees it, so the entries after it cannot decide either                                                                                                                                                                                                       |
-| `launch-resolution-unsupported` | `unestablished` | `installation` (the kind), or `{}` for one command's shape                                              | not evaluated in this release: bare RetroArch and derived entries (`installation`); and (`{}`) a command using `%EMUPATH%`, one with no `%EMULATOR_X%` token that carries a `%PRECOMMAND_X%`, a libretro command naming its core by path, a `%CORE_X%` with no end, and a row handing RetroArch a core file of another host |
+| reason code                     | verdict         | `data`                                                                                                  | what to do                                                                                                                                                                                                                                                                                                                                                                                                            |
+| ------------------------------- | --------------- | ------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `emulator-not-found`            | `not-installed` | `emulator_token`, `searched` (the rule entries as written, in order)                                    | say the emulator is not installed; `searched` is where the frontend looked                                                                                                                                                                                                                                                                                                                                            |
+| `program-not-found`             | `not-installed` | `program` (the command's first word as written), `searched` (the directories it was tried in, in order) | a command without an emulator token names a program the frontend finds neither as a file nor on its `PATH`; `PLACEHOLDER`, the catalogues' word for a system with no Linux emulator, answers this way, and `program` is how a client recognises it                                                                                                                                                                    |
+| `launcher-script-missing`       | `not-installed` | `path` (the script as the command writes it)                                                            | an EmuDeck `/bin/bash <script>` row whose script is not there — no file, a dead link or a directory; bash is found, the launch fails at the script                                                                                                                                                                                                                                                                    |
+| `core-not-installed`            | `not-installed` | `core_so`, `searched` (the corepath entries as written, in order)                                       | say the core is missing — the same code the placement routes use                                                                                                                                                                                                                                                                                                                                                      |
+| `emulator-rules-missing`        | `unestablished` | `emulator_token`                                                                                        | the frontend itself refuses ("missing find rules"); where it would look is written nowhere                                                                                                                                                                                                                                                                                                                            |
+| `core-rules-missing`            | `unestablished` | `core_token` (the `%CORE_X%` token, `RETROARCH`)                                                        | the same for the core: no layer defines the core, or the one that does gives it no corepath entries                                                                                                                                                                                                                                                                                                                   |
+| `find-rules-unreadable`         | `unestablished` | `layer`: `bundled`                                                                                      | the bundled rules — the shipped file, or the `resources/` copy that stands in for it — could not be read or parsed, so what the frontend searches is unknown                                                                                                                                                                                                                                                          |
+| `launch-path-unestablished`     | `unestablished` | `path`                                                                                                  | the lookup reached a path atlas cannot see the way the frontend sees it, so the entries after it cannot decide either                                                                                                                                                                                                                                                                                                 |
+| `launch-resolution-unsupported` | `unestablished` | `installation` (the kind), or `{}` for one command's shape                                              | not evaluated in this release: bare RetroArch and derived entries (`installation`); and (`{}`) a command using `%EMUPATH%`, one with no `%EMULATOR_X%` token that carries a `%PRECOMMAND_X%`, a libretro command naming its core by path, a `%CORE_X%` with no end, and a row handing RetroArch a core file of another host; on the answer itself (`{}`), a system whose commands are all blank, which lists no entry |
 
 Two keys name what the frontend looked for, each in the spelling the command carries: `emulator_token` is the `X` of
 `%EMULATOR_X%` (the name `es_find_rules.xml` keys its `<emulator>` by, `RYUBING`), and `core_token` the `X` of
@@ -3362,8 +3693,8 @@ asks once instead of looping over `systems()`:
 ```python
 answer = inst.rom_locations()
 for entry in answer.placements:   # one per system, in the order systems() lists them
-    entry.system                  # 'n64'
-    entry.placement               # exactly what rom_location('n64') answers, caveats included
+    entry.system                  # ('esde', 'n64')
+    entry.placement               # exactly what rom_location(('esde', 'n64')) answers, caveats included
 answer.caveats                    # the systems answer's caveats, once for the whole answer
 ```
 
@@ -3375,18 +3706,20 @@ where the loop would read them once per system.
 
 ## Is this file launchable here?
 
-A client that has a file and a system needs to know whether anything on this machine will launch it — and when the
-answer is no, **which kind of no** (issue #36). The accept-list above is the read; this question is the judgment:
+A client that has a path and a system needs to know whether the emulator that would run starts it — and when the answer
+is no, **which kind of no** (issues #36, #776). The question is the emulator's, never whether ES-DE's scan would list
+the path: a client that starts a game with the resolver's command and the file's real path does not go through ES-DE's
+scan at all. ES-DE decides which entry runs; that entry is judged on what it is handed:
 
 ```python
 answer = inst.launchable("dreamcast", "/run/media/deck/roms/dreamcast/Game (Track 1).bin")
-answer.verdict       # 'launchable' | 'not-accepted' | 'entry-not-accepted' | 'needs-installation' | 'unknown'
+answer.verdict       # 'launchable' | 'entry-not-accepted' | 'unestablished' | 'needs-installation' | 'unknown'
 answer.extension     # '.bin' — the token ES-DE derives (name from the last dot, case preserved)
 answer.accepted      # ('.chd', '.cue', '.gdi') — the system's declared list, verbatim
-answer.entry         # the entry that would run — on 'launchable' and 'entry-not-accepted', with its launch answer
-answer.alternatives  # entry labels established to take the file — on 'entry-not-accepted' alone
+answer.entry         # the entry that would run — on the three verdicts about it, with its launch answer
+answer.alternatives  # entry labels established to take the path — on 'entry-not-accepted' alone
 answer.installers    # the emulators that install the file — on 'needs-installation' alone, None on every other
-answer.boots         # what the judged entry boots — on 'launchable' alone, where its emulator's own boot was read
+answer.boots         # what the judged entry boots — where its emulator's own boot was read
 answer.opens         # the files the judged entry's emulator opens through it — where that emulator's open was read
 ```
 
@@ -3410,31 +3743,48 @@ catalogue, and a sealed EmuDeck asked about a system only its installed cores de
 label, and refuse a label their core-derived entries do not carry the same way. Without `label` the entry that would run
 is judged.
 
-The match is exactly ES-DE's: the file name's token from its **last** dot, case preserved, compared **exactly** against
-the declared tokens — which is why catalogues list `.z64` and `.Z64` separately, and why a `.CHD` file on a `.chd`-only
-list is genuinely `not-accepted` (the frontend never scans it). A name without a dot yields `"."`, ES-DE's own sentinel.
-
 The five verdicts never collapse:
 
-- **`launchable`** — the list accepts the token; `entry` is the emulator that would run, resolved through the same
-  selection hierarchy `emulators_for` applies (per-game override first), and judged one level further (issue #66, see
-  below).
-- **`not-accepted`** — no declared token equals the derived one. The remedy is the consumer's: pick the `.gdi` instead
-  of its track file, unpack the container, or select an entry that accepts it. `extension` and `accepted` carry
-  everything that decision needs.
-- **`entry-not-accepted`** — the list accepts the token and the entry that would run is **established** not to read it:
-  the accept-list is declared per _system_ (the union over every entry) while the command is per _emulator_, so the
-  union can say yes and the machine then does nothing at all. `entry` names the refusing entry — it _is_ the finding —
-  and `alternatives` the declared entries established to take the file; the remedies are that verdict's own (unpack, or
-  select one of them), which is why it never collapses into `not-accepted`.
+- **`launchable`** — the entry's reading takes the path; `entry` is the emulator that would run, resolved through the
+  same selection hierarchy `emulators_for` applies (per-game override first), and judged the way that emulator judges
+  what it is handed (see below).
+- **`entry-not-accepted`** — the entry that would run is **established** not to start the path. `entry` names the
+  refusing entry — it _is_ the finding — and `alternatives` the declared entries established to take it; the remedies
+  are that verdict's own: unpack, pick another file, or select one of them.
+- **`unestablished`** — the entry's reading ended without a take or a refusal: an emulator whose loader atlas has not
+  read (a standalone without a card), a card whose builds disagree, a boot or an open that stops short, a directory a
+  core opens through its own loader, a file the libretro core does not claim — not an archive, which RetroArch opens and
+  searches, so it stays `launchable` with `archive-contents-unread` (D11 of issue #776). The riding caveats say which,
+  and what the reading did establish — `boots`, `opens` — stays on the answer.
 - **`needs-installation`** — the format is real content for the platform and an installation step has to run before
   anything launches: recorded world knowledge with its citation in the sources (`atlas/data/launch_formats.json` — a PSN
-  `.pkg` is the case that founded it). Never collapsed into `not-accepted`, because "find another file" is the wrong
-  advice for a digital-only title whose only form is the package. `installers` names who installs it (see below).
-- **`unknown`** — the system is not one this catalogue declares, the catalogue could not be read, (EmuDeck) the layer
-  that might declare it is sealed inside the AppImage, or a `label` names no entry of the system. A statement about the
-  look, never about the file — the riding caveats say which, and a client that treated it as either 'no' would be told
-  something nobody checked.
+  `.pkg` is the case that founded it). It is answered before any entry is asked, whatever the accept-list says, because
+  "find another file" is the wrong advice for a digital-only title whose only form is the package. `installers` names
+  who installs it (see below).
+- **`unknown`** — the system is not one this catalogue declares or runs (no `<extension>` or no `<command>`, which ES-DE
+  skips), the catalogue could not be read, (EmuDeck) the layer that might declare it is sealed inside the AppImage, or a
+  `label` names no entry of the system. A statement about the look, never about the path — the riding caveats say which,
+  and a client that treated it as a 'no' would be told something nobody checked.
+
+**How the frontend expects it named — `frontend-name-unscanned`.** A client that links its library into the frontend's
+names its links by ES-DE's scan rules, so they are stated as data beside the verdict, never as the verdict. ES-DE lists
+a file whose name's token from its **last** dot, case preserved, is **exactly** one of the system's declared tokens —
+which is why catalogues list `.z64` and `.Z64` separately — and a directory whose name ends in such a token other than
+`.`, which it then takes as one game launched through the file of its own name inside it, where one is; a name without a
+dot yields `"."`, ES-DE's own sentinel. Where the scan would not list the path under its name, the caveat says so:
+
+```python
+caveat.data["kind"]       # 'file' | 'directory' — what ES-DE's scan meets at the path
+caveat.data["extension"]  # the token it derives, e.g. '.CHD', or '.' for a directory without a dot
+caveat.data["names"]      # every token that would make it list the path, in the accept-list's order
+caveat.data["reason"]     # 'token-not-listed' | 'directory-without-token'
+```
+
+A `.CHD` file on a `.chd`-only list is the emulator's to judge — RetroArch folds case against the core's claims — and
+the caveat names `.chd` among the tokens the frontend would scan it under. A PS3 game folder kept under its library name
+boots by what it holds, and the caveat names the `.ps3` suffix among the rest. The caveat says nothing about where the
+path lies: a client asks with its own library's paths, outside the folder ES-DE scans, and where a game goes for ES-DE
+is the [ROM location](#where-do-this-systems-roms-live-and-what-launches-them) question.
 
 **Who installs it — `installers`.** A `needs-installation` verdict names the emulators that install the file, so a
 client can say "install it in RPCS3 first" and check that RPCS3 is there without writing the emulator in itself:
@@ -3460,23 +3810,53 @@ The list has three states, and they never collapse:
 `label` plays no part in it: the remedy is to install the file, whichever entry the caller would start it through. The
 formats and their installers are recorded, each with its citation, in `atlas/data/launch_formats.json`. A `.cia` is
 recorded as an installer and not as Azahar content: booting one only offers to install it, so Azahar's loader card does
-not claim it, and a catalogue that adds `.cia` to its accept-list meets `entry-not-accepted` on Azahar.
+not claim it, and a `.cia` answers `needs-installation` whatever a catalogue's accept-list says.
 
-**The per-entry judgment** splits along the boundary rule. A **libretro** entry's formats are read live off the
-installed core, and they are _claims_, not gates: RetroArch checks nothing on a direct load and hands the file over, so
-a file outside the claims stays `launchable` with `entry-format-unclaimed` stating the absent promise. Archives run
+**The per-entry judgment** is made on what `%ROM%` hands the entry — the path itself, or the file of its own name inside
+a directory ES-DE takes as a file — and splits along the boundary rule. A **libretro** entry's formats are read live off
+the installed core, and they are _claims_, not gates: RetroArch checks nothing on a direct load and hands the file over,
+so a file outside the claims is attempted, never refused — and whether the core reads it is something nobody
+established, so it answers `unestablished` with `entry-format-unclaimed` stating the absent promise. Archives run
 through RetroArch's own hands — a container the core does not claim is opened and searched for the first file matching
 the claims, so the verdict stands with `archive-contents-unread` (what is inside is something atlas does not read); a
 `block_extract` core handed a container it never claimed is the one libretro refusal the claims can establish; a core
 whose open atlas reads is judged by that reading instead (below). A **standalone** entry opens the file itself: its
 recorded loader decides (`launch_formats.json`'s `emulators` block, matched case-insensitively — the gate is the loader,
-not ES-DE's case-exact scan), and an emulator without a card earns `entry-format-unestablished` — never "refuses",
-because an entry nobody read is not an entry known to refuse the file. Two routes stand beside the claims and the cards:
-an entry whose emulator's own boot atlas reads (RPCS3, for the command shapes below) and one whose emulator's open of a
-disc file atlas reads (DuckStation, SwanStation and the mednafen cores, see
-[what it opens](#is-this-file-launchable-here)) is judged by that reading. RPCS3 and DuckStation have no card and are
-read anyway; an entry of either in any other command shape, such as an RPCS3 entry without `--no-gui`, is an entry
-nobody read and keeps `entry-format-unestablished`.
+not ES-DE's case-exact scan), and an emulator without a card answers `unestablished` with `entry-format-unestablished` —
+never a refusal, because an entry nobody read is not an entry known to refuse the file. Two routes stand beside the
+claims and the cards: an entry whose emulator's own boot atlas reads (RPCS3, for the command shapes below) and one whose
+emulator's open of a disc file atlas reads (DuckStation, SwanStation and the mednafen cores, see
+[what it opens](#is-this-file-launchable-here)) is judged by that reading, which answers before any card. RPCS3 has no
+card and is read anyway; an RPCS3 entry in any other command shape, such as one without `--no-gui`, is an entry nobody
+read and keeps `entry-format-unestablished`. A standalone loader that opens an archive itself answers a taken archive
+`launchable` with `archive-contents-unread`, the statement RetroArch's archive hands earn: what loads is inside it.
+
+**A directory** is judged by what the emulator does with a directory, never by its name (issue #776): no emulator here
+asks for one with a particular suffix, which is ES-DE's scan rule and goes only into the naming caveat. A directory
+holding a file of its own name is that file, since `%ROM%` names it. Any other directory reaches the entry as itself:
+
+- **A libretro entry** — RetroArch at a79435a reads the content of a core that takes it as bytes into memory, and a
+  directory yields none, so the load fails (`task_content.c:1465-1481`): `entry-not-accepted` with
+  `entry-takes-no-directory`. The core's `need_fullpath` decides which side it is on, read off the core beside its
+  claims.
+- **Not established** — `unestablished` with `entry-directory-unread`, whose `reason` says why: `own-loader`, a core
+  that takes its content by path and so is handed the directory, where its own loader decides and atlas has not read it;
+  `content-override-unread`, a core that takes bytes but where the directory's name carries an extension, and a content
+  override the core may register for that extension could hand it the path instead; `core-unread`, a core whose reading
+  does not say how it takes its content.
+- **A standalone entry** — its card's `directories` statement decides, read at every build the card serves: the names
+  inside a directory its loader starts one by. PPSSPP starts a directory holding `EBOOT.PBP`, booting that file, or one
+  holding `PSP_GAME`, mounted as the disc, and the take reads the content after, as its file takes do
+  (`entry-format-content-unread`); Azahar, Dolphin, PrimeHack, DuckStation and PCSX2 start none, so the entry answers
+  `entry-not-accepted` with `entry-takes-no-directory`. An emulator without a card answers `unestablished`, as for a
+  file; RPCS3's boot and the shell entry read a directory themselves (below).
+
+Beside a directory verdict, `entry-directory-holds` names the files inside it the entry would take as files of their own
+— the remedy where the directory does not start, and what a start rests on where it does. A libretro entry names the
+files its core claims and a card's entry the files its card takes, by their extension; RPCS3 handed the path names the
+files its `Load` takes by what they hold — an ISO 9660 image, a SELF or ELF, a savestate by its suffix — and a file
+whose content cannot be read is not named. The serial and shell entries name none. A `.pkg` directory is no package: the
+install-first record is about a file of the format, so a directory named like one is judged by what it holds.
 
 **Dolphin and PrimeHack** have cards read at the builds RetroDECK ships, Dolphin f84df020 and PrimeHack 81bfb96 (issue
 #618), for every entry ES-DE's and RetroDECK's catalogues declare for them — gc, wii, triforce, primehack, and ES-DE's
@@ -3484,17 +3864,41 @@ consolearcade. Both loaders take a file by its extension, folding its ASCII case
 `.wbfs` `.ciso` `.gcz` `.wia` `.rvz` `.nfs`, the executables `.dol` and `.elf`, a `.dff` FIFO log, a `.wad`, a `.json`
 game-mod descriptor and a `.m3u` or `.m3u8` list. Neither opens an archive, so a `.zip` or `.7z` a system's list
 declares answers `entry-not-accepted` on both. Past the extension both loaders read the content — the disc's magic, the
-WAD's header, the list's entries, the descriptor — and atlas does not: an accepted extension answers `launchable` with
+WAD's header, the list's entries, the descriptor — and atlas does not: a taken extension answers `launchable` with
 `entry-format-content-unread`, and `boots` stays `None`. Reading the content, and what a list, a descriptor, an
 extracted disc or a split image boots, is issue #732. `.bin` is where the builds part. Dolphin's disc set carries it;
 PrimeHack's carries it at the build EmuDeck installs from Flathub (53f53e0f) and not at RetroDECK's, so on PrimeHack a
-`.bin` stays `launchable` on the accept-list with `entry-format-build-dependent`, since a refusal would not hold on
-every machine the card serves.
+`.bin` answers `unestablished` with `entry-format-build-dependent`, since neither a take nor a refusal holds on every
+machine the card serves.
 
 Both cards answer for the command those catalogues give the emulator, `-b -e %ROM%` after its token. A leading
 `env NAME=value…` (RetroDECK's) or an `%INJECT%` of a per-game prefix file (ES-DE's own) in front of the token leaves
 those arguments as they are: the injected text is placed in front of the emulator, and atlas does not read it. An entry
 handing the emulator anything else keeps `entry-format-unestablished`.
+
+**PCSX2, PPSSPP and DuckStation** have cards read at the builds RetroDECK ships, PCSX2 v2.8.2, PPSSPP v1.20.4 and
+DuckStation 1f6de046b (issue #744). Each card names the build it was read at, one its save card pins, and where the
+emulator is deployed a test fails unless the binary carries that build's stamp. Every take reads the content after,
+which atlas does not, so a taken extension answers `launchable` with `entry-format-content-unread` — except an archive a
+loader opens itself, PPSSPP's `.zip`, which answers with `archive-contents-unread` instead.
+
+- **PCSX2** (ps2, `-batch %ROM%`) boots any file with no extension check and picks its reader by the extension. It takes
+  `.iso` `.bin` `.img` `.mdf` `.nrg` (and the list's `.ngr`) `.chd` `.cso` `.zso` `.gz` `.dump` and `.elf`. It refuses
+  what it never reads as a game: a `.zip`, `.7z`, `.ciso` or `.isz` goes to the flat reader unopened and boots the BIOS
+  with no game, and a `.cue`, `.m3u` or `.desktop` shortcut is too small to be an image, so the start fails.
+- **PPSSPP** (psp, `%ROM%`) identifies a file by its bytes. It takes `.chd` `.cso` `.iso` `.pbp` `.elf` and `.prx`, and
+  refuses `.7z`, an archive it identifies and never boots. It opens a `.zip` itself and boots the first image inside, so
+  a `.zip` answers `launchable` with `archive-contents-unread`.
+- **DuckStation** (psx, `-batch %ROM%`) answers only where the open reading above does not read the file: it takes
+  `.chd` `.ecm` `.pbp`, the executables `.exe` `.psexe` (and `.ps-exe` `.psx`) and the PSF files `.psf` `.minipsf`, and
+  refuses every extension its disc open does not know — `.toc` `.mdf` `.cbn` `.z` `.znx` `.7z` `.zip`. The upstream
+  build EmuDeck installs also opens a `.ccd` and boots a `.cpe` or `.elf`, so those answer
+  `entry-format-build-dependent`. A DuckStation entry handed a bare `%ROM%` keeps the open reading and answers
+  `entry-format-unestablished` for the card's formats.
+
+PCSX2's newest release and PPSSPP's Flathub build, the ones EmuDeck installs, decide no extension differently. The files
+those formats open in turn — a CHD's parent, `libps.exe`, a PSF's libraries, a PBP's per-disc SBI — and DuckStation's
+LibCrypt check are not read.
 
 **What it boots — `boots`.** For some entries atlas reads the emulator's own boot of the file rather than a loader card,
 and judges the file itself instead of its extension: whether the entry boots it, and what. A `launchable` verdict on
@@ -3507,11 +3911,11 @@ answer.boots.file       # '/roms/ps3/Game.ps3/PS3_GAME/USRDIR/EBOOT.BIN' — wha
 answer.boots.disc_root  # '/roms/ps3/Game.ps3' — what it mounts as the disc, or None for a game booted without one
 ```
 
-`boots` is `None` on every other verdict and on every entry whose emulator's boot atlas does not read — a `launchable`
-verdict with `boots` `None` says nothing about what boots. Where the reading cannot reach a verdict, the stance is
-unestablished as for an entry without a card: the verdict stays `launchable` on the accept-list, `boots` is `None`, and
-a caveat names the step that stopped it. Where it establishes a refusal, the verdict is `entry-not-accepted` with the
-reason as a caveat, and `alternatives` names the entries the same reading establishes to boot the file.
+`boots` is `None` on every verdict but `launchable` and `unestablished`, and on every entry whose emulator's boot atlas
+does not read — a verdict with `boots` `None` says nothing about what boots. Where the reading cannot reach a verdict,
+the verdict is `unestablished`, `boots` keeps whatever the reading did establish, and a caveat names the step that
+stopped it. Where it establishes a refusal, the verdict is `entry-not-accepted` with the reason as a caveat, and
+`alternatives` names the entries the same reading establishes to boot the file.
 
 **RPCS3's boot.** The entries that hand RPCS3 the file's path — ES-DE's `RPCS3 Directory` and `RPCS3 ISO`, both
 `%EMULATOR_RPCS3% --no-gui %ROM%` — are judged the way RPCS3 d5213de6 boots that path: the build RetroDECK ships and the
@@ -3573,8 +3977,8 @@ Two failures stay outside the reading: a boot file is taken by its first four by
 RPCS3 does not find fails later on decryption, and an ELF none of its loaders takes is refused there too.
 
 The Game Serial entry (`%EMULATOR_RPCS3% --no-gui %RPCS3_GAMEID%:%INJECT%=%BASENAME%.ps3`) hands RPCS3 a serial it
-resolves through its own game registry, which atlas does not read: the verdict stays `launchable` on the accept-list
-with `boots` `None` and `boot-registry-unread`, whose `registry` names the file. Reading that registry is issue #727.
+resolves through its own game registry, which atlas does not read: the verdict is `unestablished` with `boots` `None`
+and `boot-registry-unread`, whose `registry` names the file. Reading that registry is issue #727.
 
 **The shell entry.** An entry that runs `%ROM%` through the shell — ES-DE's `RPCS3 Shortcut`,
 `%EMULATOR_OS-SHELL%
@@ -3583,10 +3987,10 @@ one. That entry is the one ES-DE puts first for `ps3`, so a disc dump folder ask
 `entry-not-accepted`, with the Directory and ISO entries as `alternatives`. Every other file stays as the entry answers
 it without a card.
 
-**What it opens — `opens`.** ES-DE accepts a file by its extension alone, so a disc's `.cue` and its `.bin` tracks, and
-an `.m3u` listing several discs, all answer `launchable`. What tells a file to start from a file another one opens is
-what the emulator does with each, and for some entries atlas reads that (issue #716): each file the emulator opens or
-looks for through the launched file, in the order it does so, and the file its open stopped at.
+**What it opens — `opens`.** A disc's `.cue` and its `.bin` tracks, and an `.m3u` listing several discs, are all files
+an entry may be handed. What tells a file to start from a file another one opens is what the emulator does with each,
+and for some entries atlas reads that (issue #716): each file the emulator opens or looks for through the launched file,
+in the order it does so, and the file its open stopped at.
 
 ```python
 answer = inst.launchable("psx", "/roms/psx/Game/Game.m3u")
@@ -3600,17 +4004,17 @@ answer = inst.launchable("psx", "/roms/psx/Game/Game.m3u")
 `named` where the text of another file names it — a cue sheet's `FILE` line, a playlist's line — and `name-derived`
 where the emulator derives it from a file's own name: the `.sbi` beside an image, the `.img` and `.sub` of a `.ccd`, the
 `.mdf` of an `.mds`, the `<cue stem>.bin` a cue's missing first file is looked for as, a `.ppf` where the emulator's
-setting loads patches. `by` is that other file, and `present` whether a file is there — `None` where that cannot be
-told, or where the setting that decides whether a `.ppf` is opened could not be read (`opens-setting-unread`). A
-companion the emulator looks for and goes on without, such as a `.sbi` that is not there, is listed with `present`
-`False`, so a client adopting, checking or cleaning up an install sees every file the emulator touches. Every lookup is
-the filesystem's own, exactly as spelled: on Linux's own filesystems a name in other case is a file that is not there.
+setting loads patches or could not be read (`opens-setting-unread`). `by` is that other file, and `present` whether a
+file is there — `None` where that cannot be told. A companion the emulator looks for and goes on without, such as a
+`.sbi` that is not there, is listed with `present` `False`, so a client adopting, checking or cleaning up an install
+sees every file the emulator touches. Every lookup is the filesystem's own, exactly as spelled: on Linux's own
+filesystems a name in other case is a file that is not there.
 
-`opens` stands on `launchable` and on `entry-not-accepted`, where it lists what the emulator got to before it stopped
-and the file it stopped at, and is `None` everywhere else: on every entry whose emulator's open atlas does not read, on
-a file type this reading does not cover, and where the launched file itself is not there or could not be read
-(`opens-file-unread`) — never a refusal, so a client can ask before it places a file. This version reads these entries,
-each at the build atlas pins for it (`atlas/disc_opens.py` carries every citation):
+`opens` stands on `launchable`, on `unestablished`, and on `entry-not-accepted`, where it lists what the emulator got to
+before it stopped and the file it stopped at, and is `None` everywhere else: on every entry whose emulator's open atlas
+does not read, on a file type this reading does not cover, and where the launched file itself is not there or could not
+be read (`opens-file-unread`) — never a refusal, so a client can ask before it places a file. This version reads these
+entries, each at the build atlas pins for it (`atlas/disc_opens.py` carries every citation):
 
 - **DuckStation (standalone, the `-batch %ROM%` and `%ROM%` commands) and SwanStation** share one open: a `.cue`, an
   `.m3u`, a bare `.bin`, `.img` or `.iso`, and an `.mds`. A cue sheet is parsed whole before any file opens, in the
@@ -3619,7 +4023,11 @@ each at the build atlas pins for it (`atlas/disc_opens.py` carries every citatio
   playlist opens its first entry at launch and every other only when the player switches discs, so a nested playlist
   contributes its first entry alone. DuckStation reads `[CDROM] LoadImagePatches` from its settings file and looks for a
   `.ppf` beside every image it opens; SwanStation reads the core option `swanstation_CDROM_LoadImagePatches` over the
-  options files RetroArch reads for the content, and looks for one beside the launched path alone.
+  options files RetroArch reads for the content, and looks for one beside the launched path alone. A patch DuckStation
+  cannot apply fails the open, so one beside the launched image that is there, or whose presence cannot be told, answers
+  `unestablished` (`opens-content-unread`, `opens-file-unread`); beside a later playlist disc, opened only when the
+  player switches to it, the same caveat rides a `launchable` answer. SwanStation reopens the image unpatched, so its
+  patch decides nothing. Where the setting could not be read, the `.ppf` is looked for all the same.
 - **Beetle PSX and Beetle PSX HW, Beetle Saturn, Beetle PCE, Beetle PCE Fast and Beetle PC-FX** read a `.cue`, a `.ccd`
   and an `.m3u` with mednafen's loader: every `FILE` is opened at its line, the track type after it decides — `BINARY`
   and the raw audio types each core takes (Beetle PSX none) are taken, the types an audio reader opens are decided by
@@ -3646,8 +4054,9 @@ each at the build atlas pins for it (`atlas/disc_opens.py` carries every citatio
   is not established. A file atlas reads as text, such as a `.Cue` a playlist names, is no CD (`opens-format-refused`):
   at launch the core loads it as a cartridge. A playlist names at most four discs, each joined onto the content's
   directory with a `/` whatever it holds — a blank line too, which names the directory itself; the lines past the fourth
-  are never read (`opens-entry-ignored`). The first disc is loaded at launch, the others only on a disc switch, which
-  runs `cdd_load` alone: no cartridge loads there, and a disc that mounts no track fails the switch.
+  are never read (`opens-entry-ignored`, whose `data.limit` states that number, `"4"`). The first disc is loaded at
+  launch, the others only on a disc switch, which runs `cdd_load` alone: no cartridge loads there, and a disc that
+  mounts no track fails the switch.
 
 Where the emulator itself stops opening the set, the entry answers `entry-not-accepted` with the reason: a file that is
 not there (`opens-file-missing`), a track type its reader refuses (`opens-track-refused`), a sheet or playlist its
@@ -3971,7 +4380,10 @@ ride this answer: EmuDeck's sealed statement included, with `frontend-marker-mis
 holds. Where none does, the list is derived from the installed cores' own `systemname` and
 `emulator-catalogue-unavailable` says so. An id the readable layers of a sealed catalogue do not declare answers empty
 with `firmware-declaration-unknown` — a look that failed, never `system-unknown` — because the declaration may sit in
-the layer nobody could read.
+the layer nobody could read. A held system no emulator is listed for — one whose catalogue commands are all blank, or
+one an EmuDeck without ES-DE derives no core for — answers `firmware-declaration-unknown`, a look that found nothing to
+read, since with no emulator read no absence was established; `system-unknown` is said only by the resolution, for a
+system the installation does not hold.
 
 `firmware_inventory` enumerates the installed cores and, where a frontend catalogue declares which emulators launch
 which system, the standalone emulators atlas carries a firmware card for: Cemu, PCSX2, melonDS, xemu and DuckStation
@@ -4150,9 +4562,9 @@ inst.firmware_for_core("puae_libretro.so").cores[0]  # names no system: answers 
 
 That is the one answer the reading turns green. A question naming no system — `firmware_for_core`, `firmware_inventory`
 — finds the core unexcused, because a CD32 or CDTV launch still needs its images. Every PUAE block carries
-`firmware-core-substitute` with `core`, `substitute` (`AROS`) and `systems` (the three computers), on every question:
-the substitute is of limited compatibility, a title it cannot run fails at run time and no file read predicts it, so a
-real kickstart is preferred even where the verdict is green.
+`firmware-core-substitute` with `core`, `substitute` (`AROS`) and `sources` / `keys` (the three computers), on every
+question: the substitute is of limited compatibility, a title it cannot run fails at run time and no file read predicts
+it, so a real kickstart is preferred even where the verdict is green.
 
 The set that disjunction asks over is **the images filed under the system that needs one**, never every image the core
 declares, and where two systems need one it is asked of each: a disjunction inside each system, a conjunction across
@@ -4648,7 +5060,7 @@ UnclaimedFile(
     path="/mnt/sd/retrodeck/bios/psx-devkit.bin",
     identity=FirmwareIdentity(md5="ca5cfc...", sha1=None, size=524288, kind="file"),
     description="DTL-H1100 (v2.2 03-06-96 D)",
-    console="psx",
+    console=("esde", "psx"),
     concerns=(Concern(emulator="DUCKSTATION", relation="recognises"),),
 )
 ```
@@ -4811,13 +5223,13 @@ so you can see which one was rejected.
 
 An answer with no requirements says which kind of empty it is, and the code is the branch — never the message:
 
-| caveat                         | what it means                                          | what to do                                      |
-| ------------------------------ | ------------------------------------------------------ | ----------------------------------------------- |
-| `system-unknown`               | nothing here covers that identifier                    | check your vocabulary (RomM slug vs ES-DE name) |
-| `no-firmware-declaration`      | read, and nothing declares it — an established absence | nothing needed                                  |
-| `no-firmware-requirement`      | declared, but nothing became a requirement             | read `core.refused` and the core caveats        |
-| `firmware-declaration-unknown` | atlas could not establish what is declared             | treat as unknown; never as "nothing needed"     |
-| `system-directory-cleared`     | the key is set to nothing, so the root is per-run      | name content, or fix the config                 |
+| caveat                         | what it means                                                 | what to do                                      |
+| ------------------------------ | ------------------------------------------------------------- | ----------------------------------------------- |
+| `system-unknown`               | the system asked is not held here — `resolution` is `unknown` | check your vocabulary (RomM slug vs ES-DE name) |
+| `no-firmware-declaration`      | read, and nothing declares it — an established absence        | nothing needed                                  |
+| `no-firmware-requirement`      | declared, but nothing became a requirement                    | read `core.refused` and the core caveats        |
+| `firmware-declaration-unknown` | atlas could not establish what is declared                    | treat as unknown; never as "nothing needed"     |
+| `system-directory-cleared`     | the key is set to nothing, so the root is per-run             | name content, or fix the config                 |
 
 These are **answer-level** codes, in `answer.caveats`. Two facts about an individual emulator live on the entry instead,
 in `core.caveats`: `core-not-installed`, and `standalone-unsupported` for one that is here but whose rules are not
@@ -4855,13 +5267,13 @@ The firmware caveats spell their multi-valued keys as JSON arrays, the same rule
 [The values inside `data`](#the-values-inside-data)): `regions` on `firmware-path-names-no-file`,
 `firmware-search-unverified` and the region-conditional `core-mode-unestablished`, which carries `unstated` beside it;
 `declared` on `firmware-declaration-unread`; `paths` on `firmware-directory-holds-no-image`; `unreadable` on
-`firmware-scan-incomplete`; `files` on `core-without-systemname`, `system-not-in-catalogue` and
-`system-assignment-derived`; `cores` on `system-assignment-may-hide-cores`; and `database` on `core-without-systemname`
-and `system-assignment-derived`, which carries the systems atlas parsed out of the `.info` rather than that field's own
-pipe-joined spelling. One key here is deliberately not machine-readable and never will be: `description` on
-`firmware-image-identified` and `firmware-image-unlisted` reproduces the core's own format string
-(`BiosTools.cpp:147-155` at 14d19f8) with its column padding intact, for rendering to a person. The fields beside it —
-`zone`, `version`, `date`, `serial` — are the machine-readable halves.
+`firmware-scan-incomplete`; `files` on `core-without-systemname` and `system-assignment-derived`; `cores` on
+`system-assignment-may-hide-cores`; and `database` on `core-without-systemname` and `system-assignment-derived`, which
+carries the systems atlas parsed out of the `.info` rather than that field's own pipe-joined spelling. One key here is
+deliberately not machine-readable and never will be: `description` on `firmware-image-identified` and
+`firmware-image-unlisted` reproduces the core's own format string (`BiosTools.cpp:147-155` at 14d19f8) with its column
+padding intact, for rendering to a person. The fields beside it — `zone`, `version`, `date`, `serial` — are the
+machine-readable halves.
 
 ## Answers as plain JSON
 
@@ -4989,12 +5401,13 @@ emu-atlas health
 ```
 
 Every question above has a subcommand under its own name (`savestate-location`, `screenshot-location`,
-`texture-pack-location`, `mod-location`, `soft-patch-candidates`, `systems`, `systems-for-platform`, `platform-ids`,
-`rom-location`, `rom-locations`, `firmware-for-system`, `firmware-inventory`); `emu-atlas --help` lists them. Two answer
-forms, both from the sections above: without `--installation` every detected installation answers and the output is the
-labelled list (`installation_answers_contract`); with `--installation <kind>` the first handle of that kind answers
-alone, in the question's bare shape. `--home` asks about another home directory. `--cwd` is `cwd=` on the save,
-savestate and firmware questions; a value that is not an absolute path is a usage error.
+`texture-pack-location`, `mod-location`, `soft-patch-candidates`, `systems`, `systems-for-platform`,
+`systems-for-platforms` (one `--pair SOURCE:KEY[@VERSION]` per pair), `platform-ids`, `rom-location`, `rom-locations`,
+`firmware-for-system`, `firmware-inventory`); `emu-atlas --help` lists them. Two answer forms, both from the sections
+above: without `--installation` every detected installation answers and the output is the labelled list
+(`installation_answers_contract`); with `--installation <kind>` the first handle of that kind answers alone, in the
+question's bare shape. `--home` asks about another home directory. `--cwd` is `cwd=` on the save, savestate and firmware
+questions; a value that is not an absolute path is a usage error.
 
 The exit code separates answering from asking. `0` is an answer — an `unresolved` payload and an empty list are answers,
 exactly as in the library. `2` is a question that could not be put: a usage error, or an `--installation` kind this
@@ -5029,7 +5442,7 @@ inst = pick_installation(installations)          # your policy — every handle 
 if not inst.health().ok:
     return surface_health(inst.health())         # don't sync against a broken installation
 
-system = my_platform_map[rom.platform_slug]      # your table, checked against known_systems() in your own suite
+system = ("romm", rom.platform_slug)             # your source's key as a pair; the platform table translates it
 catalogue = inst.emulators_for(system, content_path=rom.file_path)
 if not catalogue.entries:                        # no entries is four facts — the caveat says which
     return needs_a_core_from_you(catalogue.caveats)
@@ -5144,10 +5557,9 @@ if placement.dir != last_seen_dir(rom):
 
 Honest limits you must cover yourself today (roadmap: `ROADMAP.md`):
 
-- **Vocabulary translation.** Mapping your library's platform identifiers to atlas's system ids is **yours, by design**
-  and not on the roadmap — atlas carries no foreign product's vocabulary (`DESIGN.md`, Vocabulary). What it gives you is
-  the target set to validate that map against; see
-  [Validating your own platform map](#validating-your-own-platform-map). Separately, atlas itself speaks the frontend's
+- **Vocabulary translation.** atlas translates between the vocabularies its platform table includes (see
+  [Arriving from a public platform id](#arriving-from-a-public-platform-id)); a vocabulary outside them — your own, or a
+  product the table does not ship — is yours to map onto one of them. Separately, atlas itself speaks the frontend's
   system names (ES-DE) where a catalogue exists and an atlas slug where none does — `firmware_for_system` states that
   switch with the `emulator-catalogue-unavailable` caveat rather than translating, and closing that seam is atlas's own
   open work.

@@ -45,7 +45,10 @@
         ],
         "extra_content_folders": {
           "entry": {
-            "system": "switch",
+            "system": {
+              "source": "esde",
+              "key": "switch"
+            },
             "label": "Eden (AppImage)",
             "kind": "standalone",
             "core_so": null,
@@ -85,6 +88,16 @@
             }
           ],
           "content_folder_scanned": true,
+          "resolution": {
+            "status": "resolved",
+            "system": {
+              "source": "esde",
+              "key": "switch"
+            },
+            "relation": "exactMatch",
+            "candidates": [],
+            "translation": null
+          },
           "caveats": [
             {
               "code": "extra-content-scanned-beside-launch",
@@ -145,7 +158,10 @@
         ],
         "extra_content_folders": {
           "entry": {
-            "system": "switch",
+            "system": {
+              "source": "esde",
+              "key": "switch"
+            },
             "label": "Eden (AppImage)",
             "kind": "standalone",
             "core_so": null,
@@ -185,6 +201,16 @@
             }
           ],
           "content_folder_scanned": false,
+          "resolution": {
+            "status": "resolved",
+            "system": {
+              "source": "esde",
+              "key": "switch"
+            },
+            "relation": "exactMatch",
+            "candidates": [],
+            "translation": null
+          },
           "caveats": [
             {
               "code": "extra-content-scanned-beside-launch",
@@ -251,7 +277,10 @@
         ],
         "extra_content_folders": {
           "entry": {
-            "system": "switch",
+            "system": {
+              "source": "esde",
+              "key": "switch"
+            },
             "label": "Eden (AppImage)",
             "kind": "standalone",
             "core_so": null,
@@ -282,6 +311,16 @@
             }
           ],
           "content_folder_scanned": false,
+          "resolution": {
+            "status": "resolved",
+            "system": {
+              "source": "esde",
+              "key": "switch"
+            },
+            "relation": "exactMatch",
+            "candidates": [],
+            "translation": null
+          },
           "caveats": [
             {
               "code": "content-outside-extra-content-folders",
@@ -327,7 +366,10 @@
         ],
         "extra_content_folders": {
           "entry": {
-            "system": "switch",
+            "system": {
+              "source": "esde",
+              "key": "switch"
+            },
             "label": "Eden (AppImage)",
             "kind": "standalone",
             "core_so": null,
@@ -348,6 +390,16 @@
           "loads_from_folders": true,
           "folders": [],
           "content_folder_scanned": null,
+          "resolution": {
+            "status": "resolved",
+            "system": {
+              "source": "esde",
+              "key": "switch"
+            },
+            "relation": "exactMatch",
+            "candidates": [],
+            "translation": null
+          },
           "caveats": [
             {
               "code": "arrangement-unverified",
@@ -407,7 +459,10 @@
         ],
         "extra_content_folders": {
           "entry": {
-            "system": "gba",
+            "system": {
+              "source": "esde",
+              "key": "gba"
+            },
             "label": "mGBA",
             "kind": "libretro",
             "core_so": "mgba_libretro.so",
@@ -428,6 +483,16 @@
           "loads_from_folders": null,
           "folders": [],
           "content_folder_scanned": null,
+          "resolution": {
+            "status": "resolved",
+            "system": {
+              "source": "esde",
+              "key": "gba"
+            },
+            "relation": "exactMatch",
+            "candidates": [],
+            "translation": null
+          },
           "caveats": [
             {
               "code": "extra-content-folders-unstated",

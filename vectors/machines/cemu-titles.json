@@ -71,6 +71,7 @@
                 "granularity": "per-game-directory",
                 "role": "battery",
                 "size_fixed": false,
+                "slots": [],
                 "unit": {
                   "kind": "own-folder",
                   "members": null,
@@ -202,6 +203,7 @@
                 "granularity": "per-game-directory",
                 "role": "battery",
                 "size_fixed": false,
+                "slots": [],
                 "unit": {
                   "kind": "own-folder",
                   "members": null,
@@ -333,6 +335,7 @@
                 "granularity": "per-game-directory",
                 "role": "battery",
                 "size_fixed": false,
+                "slots": [],
                 "unit": {
                   "kind": "own-folder",
                   "members": null,
@@ -467,6 +470,7 @@
                 "granularity": "per-game-directory",
                 "role": "battery",
                 "size_fixed": false,
+                "slots": [],
                 "unit": null
               }
             ]
@@ -597,6 +601,7 @@
                 "granularity": "per-game-directory",
                 "role": "battery",
                 "size_fixed": false,
+                "slots": [],
                 "unit": null
               }
             ]
@@ -722,6 +727,7 @@
                 "granularity": "per-game-directory",
                 "role": "battery",
                 "size_fixed": false,
+                "slots": [],
                 "unit": null
               }
             ]
@@ -847,6 +853,7 @@
                 "granularity": "per-game-directory",
                 "role": "battery",
                 "size_fixed": false,
+                "slots": [],
                 "unit": null
               }
             ]
@@ -969,6 +976,7 @@
                 "granularity": "per-game-directory",
                 "role": "battery",
                 "size_fixed": false,
+                "slots": [],
                 "unit": null
               }
             ]
@@ -1092,6 +1100,7 @@
                 "granularity": "per-game-directory",
                 "role": "battery",
                 "size_fixed": false,
+                "slots": [],
                 "unit": {
                   "kind": "own-folder",
                   "members": null,

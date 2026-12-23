@@ -253,7 +253,7 @@ class TestDetection:
         handle = _handle(_machine({NIGHTLY: BLOB}))
         assert handle.appimage() is None
         [issue] = handle.health().issues
-        assert (issue.code, issue.data["candidates"]) == (atlas.HEALTH_ISSUE_APPIMAGE_AMBIGUOUS, (NIGHTLY, APP))
+        assert (issue.code, issue.data["appimages"]) == (atlas.HEALTH_ISSUE_APPIMAGE_AMBIGUOUS, (NIGHTLY, APP))
         [entry] = handle.emulators_for("switch").entries
         assert entry.availability == "unestablished"
         assert handle.launch_command("switch", ZELDA).command is None
@@ -274,7 +274,7 @@ class TestTheEntryAndItsLaunch:
         assert (entry.kind, entry.emulator, entry.core_so, entry.availability) == ("standalone", "EDEN", None, "startable")
         assert entry.launcher is not None and entry.launcher.path == APP
         assert handle.emulators_for("gb").entries == ()
-        assert handle.systems().systems == ("switch",)
+        assert handle.systems().systems == (("esde", "switch"),)
 
     def test_the_command_is_the_appimage_with_f_g_in_its_own_folder(self):
         command = _handle(_machine()).launch_command("switch", ZELDA).command
@@ -539,7 +539,7 @@ class TestTheExtrasEdenLoadsFromFolders:
         handle = _handle(_machine())
         other = handle.extra_content_folders("gba")
         assert (other.entry, other.loads_from_folders) == (None, None)
-        assert atlas.CAVEAT_EXTRA_CONTENT_FOLDERS_UNSTATED in {c.code for c in other.caveats}
+        assert atlas.CAVEAT_SYSTEM_UNKNOWN in {c.code for c in other.caveats}
         unknown = handle.extra_content_folders("switch", label="Ryujinx")
         assert unknown.loads_from_folders is None
         assert "launch-command-label-unknown" in {c.code for c in unknown.caveats}

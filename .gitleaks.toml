@@ -1,0 +1,21 @@
+# gitleaks reads this file from the root of the path it scans unless a
+# config is passed by flag or environment.
+title = "emu-atlas"
+
+[extend]
+useDefault = true
+
+# The platform table and its two hand-written companions name source
+# platform keys in `"key": "<key>"` fields. gitleaks' generic-api-key rule
+# reads such a value as a credential when it is random-looking enough, as
+# some RomM and IGDB slugs are; nothing in these files is one, so that one
+# rule is switched off for them by path. Every other rule still scans them,
+# and every other path is scanned with the default rules.
+[[allowlists]]
+description = "platform keys of the sources, serialized as `key`, are not credentials"
+targetRules = ["generic-api-key"]
+paths = [
+  '''(^|/)atlas/data/platform_table\.json$''',
+  '''(^|/)atlas/data/platform_overrides\.json$''',
+  '''(^|/)atlas/data/platform_excluded\.json$''',
+]

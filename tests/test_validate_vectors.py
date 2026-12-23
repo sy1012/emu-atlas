@@ -29,12 +29,15 @@ import importlib
 import json
 import pkgutil
 import re
+from pathlib import Path
 from typing import Any
 
 import pytest
 
 import atlas
 from atlas import installations
+from atlas.contract import resolution_contract, system_contract
+from atlas.platforms import LIFTED_CODES, SYSTEM_TIERS, UNKNOWN_PAIR_CODES, SystemResolution
 from scripts import validate_vectors
 from scripts.validate_vectors import VectorError, validate_machines_vector
 from scripts.validate_vectors import (
@@ -52,6 +55,18 @@ SAVES = "/mnt/sd/retrodeck/saves"
 BIOS = "/mnt/sd/retrodeck/bios"
 CORE_SO = "mgba_libretro.so"
 SYSTEM = "gb"
+
+
+def _pair(key: str = SYSTEM, source: str = "esde") -> dict[str, str]:
+    """A system as an answer names it (#784 D47)."""
+    return {"source": source, "key": key}
+
+
+def _resolution(key: str = SYSTEM) -> dict[str, Any]:
+    """The resolution of a bare name read live: the system as asked, exact (#784 D49)."""
+    return {"status": "resolved", "system": _pair(key), "relation": "exactMatch", "candidates": [], "translation": None}
+
+
 # Where a supplied_by statement's shipped file lies on this host: inside the
 # Flatpak deploy, which is what makes it an absolute host path rather than the
 # distribution's own /app spelling.
@@ -97,6 +112,7 @@ def _group(**overrides) -> Vector:
         "granularity": "per-game-file",
         "role": "battery",
         "unit": None,
+        "slots": [],
         **overrides,
     }
 
@@ -174,7 +190,7 @@ def _supplied(**overrides) -> Vector:
 def _requirement(**overrides) -> Vector:
     return {
         "core_so": CORE_SO,
-        "system": SYSTEM,
+        "system": _pair(),
         "system_source": "systemname",
         "need": "required",
         "file_name": "gb_bios.bin",
@@ -212,7 +228,7 @@ def _core(**overrides) -> Vector:
 def _gba_requirement(**overrides) -> Vector:
     """The second system's image, beside the Game Boy one ``_requirement`` builds."""
     return _requirement(
-        system="gba",
+        system=_pair("gba"),
         file_name="gba_bios.bin",
         path=f"{BIOS}/gba_bios.bin",
         declared="gba_bios.bin",
@@ -236,7 +252,7 @@ def _search_absence_core(**overrides) -> Vector:
         caveats=[
             {"code": "firmware-packaged-declaration", "data": {}},
             {"code": "firmware-path-names-no-file", "data": {}},
-            {"code": "system-firmware-world-knowledge", "data": {"system": "psx", "evidence": "verified"}},
+            {"code": "system-firmware-world-knowledge", "data": {"source": "esde", "key": "psx", "evidence": "verified"}},
         ],
         **overrides,
     )
@@ -268,13 +284,14 @@ def _firmware(**overrides) -> Vector:
         "cores": [_core()],
         "unclaimed": [],
         "caveats": [],
+        "resolution": None,
         **overrides,
     }
 
 
 def _emulator(**overrides) -> Vector:
     return {
-        "system": SYSTEM,
+        "system": _pair(),
         "label": "mGBA",
         "kind": "libretro",
         "core_so": CORE_SO,
@@ -329,7 +346,7 @@ def _base_identification(**overrides) -> Vector:
 
 
 def _base_catalogue(**overrides) -> Vector:
-    block = {"entries": [_emulator()], "caveats": [], **overrides}
+    block = {"entries": [_emulator()], "caveats": [], "resolution": _resolution(), **overrides}
     return _vector({"catalogue": block}, installed=True, catalogue_query={"system": SYSTEM})
 
 
@@ -351,6 +368,7 @@ def _base_launchable(**overrides) -> Vector:
         "boots": None,
         "opens": None,
         "caveats": [],
+        "resolution": _resolution(),
         **overrides,
     }
     return _vector({"launchable": block}, installed=True, launchable_query={"system": SYSTEM, "content_path": ROM})
@@ -368,28 +386,62 @@ OPENED = {"path": "/roms/ps3/Game (Track 1).bin", "how": "named", "by": "/roms/p
 
 
 def _base_systems(**overrides) -> Vector:
-    block = {"systems": [SYSTEM], "caveats": [], **overrides}
+    block = {"systems": [_pair()], "caveats": [], **overrides}
     return _vector({"systems": block}, installed=True, systems_query={})
 
 
 def _rom_placement(**overrides) -> Vector:
-    return {"dir": f"{HOME}/roms/{SYSTEM}", "physical_dir": None, "extensions": [".gb"], "caveats": [], **overrides}
+    return {
+        "dir": f"{HOME}/roms/{SYSTEM}",
+        "physical_dir": None,
+        "extensions": [".gb"],
+        "caveats": [],
+        "resolution": _resolution(),
+        **overrides,
+    }
 
 
 def _base_rom_locations(**overrides) -> Vector:
-    block = {"placements": [{"system": SYSTEM, "placement": _rom_placement()}], "caveats": [], **overrides}
+    block = {"placements": [{"system": _pair(), "placement": _rom_placement()}], "caveats": [], **overrides}
     return _vector({"rom_locations": block}, installed=True, rom_locations_query={})
+
+
+def _projection(status: str = "known", **overrides) -> dict[str, Any]:
+    from scripts.validate_vectors import PLATFORM_SOURCES
+
+    found = {"esde": [{"key": "cps1", "relation": "exactMatch"}], "screenscraper": [{"key": "6", "relation": "exactMatch"}]}
+    sources = [
+        {"source": source, "status": "keys" if source in found else "none", "keys": found.get(source, [])}
+        for source in PLATFORM_SOURCES
+    ]
+    known = status == "known"
+    return {
+        "table_version": 1,
+        "pairs": [{"source": "screenscraper", "key": "6", "version": None, "status": status, "sources": sources if known else []}],
+        "intersection_status": "agreed" if known else "unknown",
+        "intersection": sources if known else [],
+        "conflict": [],
+        "caveats": [],
+        **overrides,
+    }
+
+
+def _with_exact_tag(tag: str) -> dict[str, Any]:
+    """The base projection with *tag* an exact ES-DE platform key of the intersection."""
+    projection = _projection()
+    for entry in projection["intersection"]:
+        if entry["source"] == "esde-platform":
+            entry.update(status="keys", keys=[{"key": tag, "relation": "exactMatch"}])
+    return projection
+
+
+MATCHES_CPS1 = [{"system": _pair("cps1"), "status": "declared", "platforms": ["arcade"], "tags_source": "catalogue"}]
 
 
 def _base_platform_systems(**overrides) -> Vector:
     block = {
-        "vocabulary": "screenscraper",
-        "value": "6",
-        "platforms": [],
-        "systems": ["cps1"],
-        "matches": [
-            {"system": "cps1", "status": "declared", "platforms": ["arcade"], "tags_source": "catalogue"}
-        ],
+        "translation": _projection(),
+        "matches": MATCHES_CPS1,
         "caveats": [],
         **overrides,
     }
@@ -398,6 +450,20 @@ def _base_platform_systems(**overrides) -> Vector:
         installed=True,
         platform_systems_query={"vocabulary": "screenscraper", "value": "6"},
     )
+
+
+def _base_platform_ids(**overrides) -> Vector:
+    block = {
+        "system": _pair("cps1"),
+        "status": "declared",
+        "tags_source": "catalogue",
+        "platforms": ["arcade"],
+        "translation": _projection(),
+        "caveats": [],
+        "resolution": _resolution("cps1"),
+        **overrides,
+    }
+    return _vector({"platform_ids": block}, installed=True, platform_ids_query={"system": "cps1"})
 
 
 def _texture(**overrides) -> Vector:
@@ -537,6 +603,19 @@ def _base_aggregate(answers=None) -> Vector:
     )
 
 
+def _base_platform_systems_by_tag() -> Vector:
+    """A declared system the translation does not name, matched through an exact platform tag."""
+    return _base_platform_systems(
+        translation=_with_exact_tag("cps1"),
+        matches=[{"system": _pair("cps1-hack"), "status": "declared", "platforms": ["cps1"], "tags_source": "catalogue"}],
+    )
+
+
+def _base_platform_systems_source_unknown() -> Vector:
+    """A pair in a source the table does not include: unknown, stated with platform-source-unknown (#784 D31)."""
+    return _unknown_pair("mobygames", "1", "platform-source-unknown", sources=validate_vectors.PLATFORM_SOURCES)
+
+
 BASES = {
     "plain": _base_plain,
     "placement": _base_placement,
@@ -547,6 +626,9 @@ BASES = {
     "systems": _base_systems,
     "rom_locations": _base_rom_locations,
     "platform_systems": _base_platform_systems,
+    "platform_systems_by_tag": _base_platform_systems_by_tag,
+    "platform_systems_source_unknown": _base_platform_systems_source_unknown,
+    "platform_ids": _base_platform_ids,
     "entry": _base_entry,
     "texture": _base_texture,
     "entry_texture": _base_entry_texture,
@@ -694,6 +776,10 @@ INPUT_PS3_FILE_CASES = [
          "must be an object with magic", id="ps3-file-without-magic"),
     case(_with(_vector(), files=A_PS3_FILES, ps3_files={A_PS3_FILE: {"magic": "SCE\x00\x00"}}),
          "magic must be at most four one-byte characters", id="ps3-file-magic-too-long"),
+    case(_with(_vector(), files=A_PS3_FILES, ps3_files={A_PS3_FILE: {"magic": "RPCS", "savestate": 1}}),
+         "savestate must be true or false", id="ps3-file-savestate-not-bool"),
+    case(_with(_vector(), files=A_PS3_FILES, ps3_files={A_PS3_FILE: {"magic": ".SFB", "savestate": True}}),
+         "states a savestate only beside the magic", id="ps3-file-savestate-beside-another-magic"),
     case(_with(_vector(), files=A_PS3_FILES, ps3_files={A_PS3_FILE: {"magic": ".SFB", "category": "HG"}}),
          "states a category only beside the PARAM.SFO magic", id="ps3-file-category-beside-another-magic"),
     case(_with(_vector(), files=A_PS3_FILES, ps3_files={A_PS3_FILE: {"magic": "\x00PSF", "category": "XX"}}),
@@ -873,7 +959,8 @@ QUERY_CASES = [
                  catalogue_query={"system": SYSTEM, "nope": "x"}),
          "must carry 'system'", id="catalogue-query-stray"),
     case(_vector({"catalogue": {"entries": [], "caveats": []}}, installed=True,
-                 catalogue_query={"system": ""}), "must be a non-empty string", id="catalogue-query-empty-value"),
+                 catalogue_query={"system": ""}), "must be a non-empty name, a [source, key(, version)] pair",
+         id="catalogue-query-empty-value"),
     case(_vector({"systems": {"systems": [], "caveats": []}}, installed=True, systems_query="x"),
          "input.systems_query keys must be a subset", id="systems-query-not-object"),
     case(_vector({"systems": {"systems": [], "caveats": []}}, installed=True,
@@ -885,7 +972,7 @@ QUERY_CASES = [
     case(_vector({"entry_savefile_location": _placement()}, installed=True,
                  entry_savefile_query={"system": SYSTEM, "nope": "x"}), "must carry 'system'", id="entry-query-stray"),
     case(_vector({"entry_savefile_location": _placement()}, installed=True, entry_savefile_query={"system": 7}),
-         "must be a non-empty string", id="entry-query-value-type"),
+         "must be a non-empty name, a [source, key(, version)] pair", id="entry-query-value-type"),
     case(_vector({"savefile_location": _placement()}, installed=True,
                  savefile_query={"content_path": ROM, "cwd": "launch"}),
          "input.savefile_query.cwd must be an absolute path", id="query-cwd-relative"),
@@ -1206,6 +1293,12 @@ PLACEMENT_CASES = [
     case(_base_placement(file_set=_file_set(state="declared", files=["a.srm"],
                                             groups=[_group(size_fixed=None, unit={"kind": "own-folder"})])),
          "file_set.groups[].unit must be exactly the fields", id="file-group-unit-shape"),
+    case(_base_placement(file_set=_file_set(state="observed", files=["a.srm"],
+                                            groups=[_group(slots="1", size_fixed=None)])),
+         "file group slots must be a list", id="file-group-slots-not-a-list"),
+    case(_base_placement(file_set=_file_set(state="observed", files=["a.srm"],
+                                            groups=[_group(slots=["1", "1"], size_fixed=None)])),
+         "file group slots must be a list of distinct", id="file-group-slots-repeated"),
     case(_base_placement(redirects={}),
          "savefile_location.redirects must be null or a list", id="redirects-not-a-list"),
     case(_base_placement(redirects=[{**_redirect(), "citation": "prose"}]),
@@ -1407,7 +1500,7 @@ CATALOGUE_CASES = [
     case(_base_catalogue(entries=[_emulator(selection=7)]),
          "emulator selection must be null or a string", id="emulator-selection-type"),
     case(_base_catalogue(entries=[_emulator(system="")]),
-         "emulator system must be a non-empty string", id="emulator-empty-system"),
+         "emulator system must be a {source, key} object", id="emulator-empty-system"),
     case(_base_catalogue(caveats=[{"code": "emulator-catalogue-unreadable", "data": {}}]),
          "states entries and", id="catalogue-entries-and-unread"),
     case(_base_catalogue(entries=[_emulator(declared_index="0")]),
@@ -1429,8 +1522,171 @@ CATALOGUE_CASES = [
 
 # The emulators a needs-installation verdict names (#717): a list there, null
 # on every other verdict, each emulator once and beside an entry that runs it.
+def _unresolved(*candidates: str, code: str = "system-ambiguous", status: str = "ambiguous") -> Vector:
+    """A catalogue answer for pairs that named no single system, and the caveat saying why (#784 D44, D52)."""
+    resolution = {
+        "status": status,
+        "system": None,
+        "relation": None,
+        "candidates": [{"system": _pair(key), "status": "declared"} for key in candidates],
+        "translation": _projection(),
+    }
+    return _base_catalogue(entries=[], caveats=[{"code": code, "data": {}}], resolution=resolution)
+
+
+def _conflict_projection() -> dict[str, Any]:
+    """A translation of two known pairs that share no system."""
+    projection = _projection()
+    first = projection["pairs"][0]
+    projection["pairs"] = [first, {**first, "source": "esde", "key": "cps1"}]
+    conflicting = [{k: pair[k] for k in ("source", "key", "version")} for pair in projection["pairs"]]
+    projection.update(intersection_status="conflict", intersection=[], conflict=conflicting)
+    return projection
+
+
+def _shared_catalogue(*, entry_system: Any = None, code: str = "system-unanimous", candidates: int = 2) -> Vector:
+    """A catalogue answer several named systems give alike (#784 D62, D65): its entries name no system."""
+    resolution = {
+        "status": "unanimous",
+        "system": None,
+        "relation": None,
+        "candidates": [{"system": _pair(key), "status": "declared"} for key in ("sfc", "snes")[:candidates]],
+        "translation": _projection(),
+    }
+    return _base_catalogue(
+        entries=[_emulator(system=entry_system)], caveats=[{"code": code, "data": {}}], resolution=resolution
+    )
+
+
+def _with_caveats(vector: Vector, caveats: list[dict[str, Any]]) -> Vector:
+    """*vector*'s catalogue answer with *caveats* in place of its own."""
+    vector["expected"]["catalogue"]["caveats"] = caveats
+    return vector
+
+
+# The cause a translation states for its one unknown pair (ScreenScraper 6).
+_UNMAPPED_SS6 = {"code": "platform-unmapped", "data": {"source": "screenscraper", "key": "6"}}
+AMBIGUOUS = [{"system": _pair("sfc"), "status": "declared"}, {"system": _pair("snes"), "status": "absent"}]
+# How the system a question was asked about was resolved (#784 D44, D49), and the system argument's three forms.
+RESOLUTION_CASES = [
+    case(_base_catalogue(resolution={"system": _pair()}), "resolution must be exactly the fields",
+         id="resolution-shape"),
+    case(_base_catalogue(resolution={**_resolution(), "relation": None}),
+         "states a relation exactly for a resolved system", id="resolution-system-without-relation"),
+    case(_base_catalogue(resolution={**_resolution(), "status": "unknown", "system": None},
+                         caveats=[{"code": "system-unknown", "data": {}}]),
+         "states a relation exactly for a resolved system", id="resolution-relation-without-system"),
+    case(_base_catalogue(resolution={**_resolution(), "relation": "relatedMatch"}),
+         "resolution.relation must be one of", id="resolution-related-is-no-tier"),
+    case(_base_catalogue(resolution={**_resolution(), "system": "gb"}),
+         "resolution.system must be a {source, key} object", id="resolution-system-not-a-pair"),
+    case(_base_catalogue(resolution={**_resolution(), "candidates": AMBIGUOUS}),
+         "candidates lists two or more systems, exactly where the status is ambiguous or unanimous",
+         id="resolution-candidates-beside-a-system"),
+    case(_unresolved("sfc"),
+         "candidates lists two or more systems, exactly where the status is ambiguous or unanimous", id="resolution-one-candidate"),
+    case(_unresolved("sfc", "snes", status="unknown", code="system-unknown"),
+         "candidates lists two or more systems, exactly where the status is ambiguous or unanimous",
+         id="resolution-candidates-beside-unknown"),
+    case(_unresolved(status="ambiguous"),
+         "candidates lists two or more systems, exactly where the status is ambiguous or unanimous",
+         id="resolution-ambiguous-without-candidates"),
+    case(_unresolved("sfc", "snes", code="system-unknown"),
+         "resolution is ambiguous and the answer does not state system-ambiguous",
+         id="resolution-candidates-without-their-caveat"),
+    case(_shared_catalogue(code="system-ambiguous"),
+         "resolution is unanimous and the answer does not state system-unanimous",
+         id="resolution-unanimous-without-its-caveat"),
+    case(_with_caveats(_shared_catalogue(), [{"code": "system-unanimous", "data": {}}, {"code": "system-ambiguous", "data": {}}]),
+         "resolution is unanimous and the answer also states system-ambiguous",
+         id="resolution-unanimous-beside-system-ambiguous"),
+    case(_with_caveats(_unresolved("sfc", "snes"), [{"code": "system-ambiguous", "data": {}}, {"code": "system-unanimous", "data": {}}]),
+         "resolution is ambiguous and the answer states system-unanimous",
+         id="resolution-ambiguous-beside-system-unanimous"),
+    case(_shared_catalogue(candidates=1),
+         "candidates lists two or more systems, exactly where the status is ambiguous or unanimous",
+         id="resolution-unanimous-with-one-candidate"),
+    case(_shared_catalogue(entry_system=_pair("sfc")),
+         "an emulator names no system exactly in an answer whose resolution is unanimous",
+         id="resolution-unanimous-entry-naming-a-system"),
+    case(_base_catalogue(entries=[_emulator(system=None)]),
+         "an emulator names no system exactly in an answer whose resolution is unanimous",
+         id="resolution-resolved-entry-naming-no-system"),
+    case(_base_launchable(installers=[{"emulator": "RPCS3", "entry": _installer_entry(system=None)}]),
+         "an emulator names no system exactly in an answer whose resolution is unanimous",
+         id="resolution-resolved-installer-entry-naming-no-system"),
+    case(_base_catalogue(entries=[], resolution={**_resolution(), "status": "unknown", "system": None, "relation": None,
+                                                 "translation": _projection("unknown", caveats=[_UNMAPPED_SS6])}),
+         "resolution is unknown and the answer does not state system-unknown", id="resolution-none-without-why"),
+    case(_base_catalogue(entries=[], caveats=[{"code": "system-unknown", "data": {}}],
+                         resolution={**_resolution(), "status": "conflict", "system": None, "relation": None}),
+         "resolution is conflict and the answer does not state system-pairs-conflict",
+         id="resolution-conflict-without-its-caveat"),
+    case(_base_catalogue(resolution={**_resolution(), "status": "named"}),
+         "resolution.status must be one of", id="resolution-status-vocabulary"),
+    case(_base_catalogue(entries=[], caveats=[{"code": "system-unknown", "data": {}}],
+                         resolution={**_resolution(), "status": "unknown"}),
+         "names a system exactly when its status is resolved", id="resolution-system-beside-unknown"),
+    case(_base_catalogue(resolution={**_resolution(), "system": None, "relation": None}),
+         "names a system exactly when its status is resolved", id="resolution-resolved-without-system"),
+    case(_base_catalogue(resolution=None), "resolution is null exactly where the question named no system",
+         id="resolution-null-on-a-question-naming-a-system"),
+    case(_with(_base_firmware(), firmware_query={"kind": "system", "system": SYSTEM}),
+         "resolution is null exactly where the question named no system", id="resolution-null-on-a-firmware-system"),
+    case(_base_firmware(resolution=_resolution()),
+         "resolution is null exactly where the question named no system", id="resolution-on-a-firmware-core"),
+    case(_base_catalogue(entries=[], caveats=[{"code": "system-ambiguous", "data": {}}],
+                         resolution={"status": "ambiguous", "system": None, "relation": None,
+                                     "translation": _projection(),
+                                     "candidates": [{**AMBIGUOUS[0], "status": "here"}, AMBIGUOUS[1]]}),
+         "candidates[].status must be one of", id="resolution-candidate-status"),
+    case(_base_catalogue(entries=[], caveats=[{"code": "system-ambiguous", "data": {}}],
+                         resolution={"status": "ambiguous", "system": None, "relation": None,
+                                     "translation": _projection(), "candidates": [AMBIGUOUS[0], AMBIGUOUS[0]]}),
+         "candidates names each system once", id="resolution-candidate-twice"),
+    case(_base_catalogue(resolution={**_resolution(), "relation": "broadMatch"}),
+         "names candidates or a relation other than exactMatch without an agreed translation",
+         id="resolution-tier-without-the-table"),
+    case(_base_catalogue(resolution={**_resolution(), "relation": "broadMatch",
+                                     "translation": _projection("unknown", caveats=[_UNMAPPED_SS6])}),
+         "names candidates or a relation other than exactMatch without an agreed translation",
+         id="resolution-tier-beside-an-unknown-translation"),
+    case(_base_catalogue(entries=[], caveats=[{"code": "system-ambiguous", "data": {}}],
+                         resolution={"status": "ambiguous", "system": None, "relation": None, "translation": None,
+                                     "candidates": AMBIGUOUS}),
+         "names candidates or a relation other than exactMatch without an agreed translation",
+         id="resolution-candidates-without-the-table"),
+    case(_base_catalogue(resolution={**_resolution(), "translation": _conflict_projection()}),
+         "resolution is resolved beside a table conflict", id="resolution-system-beside-a-table-conflict"),
+    case(_base_catalogue(entries=[], caveats=[{"code": "system-unknown", "data": {}}],
+                         resolution={**_resolution(), "status": "unknown", "system": None, "relation": None,
+                                     "translation": _conflict_projection()}),
+         "resolution is unknown beside a table conflict", id="resolution-unknown-beside-a-table-conflict"),
+    case(_base_launchable(resolution={"system": None}), "resolution must be exactly the fields",
+         id="resolution-shape-on-launchable"),
+    case(_base_platform_ids(resolution=_resolution("cps2")), "answers for another system than its resolution names",
+         id="platform-ids-resolution-names-another-system"),
+    case(_base_platform_ids(system=None, resolution={**_resolution(), "status": "conflict", "system": None,
+                                                      "relation": None},
+                            caveats=[{"code": "system-pairs-conflict", "data": {}}]),
+         "names no system and still states its status or tags", id="platform-ids-unresolved-with-a-status"),
+    case(_base_rom_locations(placements=[{"system": _pair(), "placement": _rom_placement(resolution=_resolution("gba"))}]),
+         "is resolved to another system", id="rom-locations-placement-resolved-elsewhere"),
+    case(_base_systems(systems=[_pair(), _pair()]), "expected.systems names a system more than once",
+         id="systems-repeated"),
+    case(_base_firmware(cores=[_core(requirements=[_requirement(system="_unknown")])]),
+         "a requirement's system is '_unknown' exactly where nothing names it", id="requirement-unknown-named-by-a-source"),
+    case(_with(_base_launchable(), launchable_query={"system": ["esde"], "content_path": ROM}),
+         "must be a non-empty name, a [source, key(, version)] pair", id="query-system-half-a-pair"),
+    case(_with(_base_launchable(), launchable_query={"system": [["esde", "gb"], ["esde"]], "content_path": ROM}),
+         "must be a non-empty name, a [source, key(, version)] pair", id="query-system-list-with-half-a-pair"),
+    case(_with(_base_launchable(), launchable_query={"system": [], "content_path": ROM}),
+         "must be a non-empty name, a [source, key(, version)] pair", id="query-system-empty-list"),
+]
+
+
 LAUNCHABLE_CASES = [
-    case(_base_launchable(verdict="not-accepted"),
+    case(_base_launchable(verdict="unknown"),
          "installers travels with 'needs-installation' alone", id="launchable-installers-off-their-verdict"),
     case(_base_launchable(installers=None),
          "installers must be a list on 'needs-installation'", id="launchable-installers-null-on-their-verdict"),
@@ -1445,9 +1701,19 @@ LAUNCHABLE_CASES = [
     case(_base_launchable(installers=[{"emulator": "RPCS3", "entry": _installer_entry(label="")}]),
          "emulator label must be a non-empty string", id="launchable-installer-entry-invalid"),
     case(_base_launchable(boots={"file": BOOT_FILE, "disc_root": None}),
-         "boots travels with a 'launchable' verdict about an entry alone", id="launchable-boots-off-their-verdict"),
+         "boots travels with a 'launchable' or 'unestablished' verdict about an entry",
+         id="launchable-boots-off-their-verdict"),
     case(_base_launchable(verdict="launchable", installers=None, boots={"file": BOOT_FILE, "disc_root": None}),
-         "boots travels with a 'launchable' verdict about an entry alone", id="launchable-boots-without-an-entry"),
+         "boots travels with a 'launchable' or 'unestablished' verdict about an entry",
+         id="launchable-boots-without-an-entry"),
+    case(_base_launchable(verdict="entry-not-accepted", installers=None, entry=_installer_entry(),
+                          boots={"file": BOOT_FILE, "disc_root": None}),
+         "boots travels with a 'launchable' or 'unestablished' verdict about an entry",
+         id="launchable-boots-on-a-refusal"),
+    case(_base_launchable(verdict="launchable", installers=None),
+         "expected.launchable.entry must be stated on a 'launchable' verdict", id="launchable-take-without-its-entry"),
+    case(_base_launchable(verdict="unknown", installers=None, entry=_installer_entry()),
+         "expected.launchable.entry travels with", id="launchable-entry-off-its-verdicts"),
     case(_launchable_boot(boots={"file": BOOT_FILE}),
          "expected.launchable.boots must be exactly the fields", id="launchable-boots-shape"),
     case(_launchable_boot(boots={"file": "Game.ps3/EBOOT.BIN", "disc_root": None}),
@@ -1474,7 +1740,8 @@ SYSTEMS_CASES = [
     case(_vector({"systems": []}, installed=True, systems_query={}),
          "expected.systems must be", id="systems-not-object"),
     case(_base_systems(systems="gb"), "expected.systems.systems must be a list", id="systems-not-list"),
-    case(_base_systems(systems=[""]), "expected.systems.systems must be a list", id="systems-empty-name"),
+    case(_base_systems(systems=[""]), "each expected.systems system must be a {source, key} object",
+         id="systems-empty-name"),
     case(_base_systems(caveats=[{"code": "emulator-catalogue-unavailable", "data": {}}]),
          "states systems and", id="systems-and-unread"),
 ]
@@ -1488,13 +1755,14 @@ ROM_LOCATIONS_CASES = [
     case(_base_rom_locations(placements=[{"system": SYSTEM}]),
          "each expected.rom_locations entry must be exactly the fields", id="rom-locations-entry-without-placement"),
     case(_base_rom_locations(placements=[{"system": "", "placement": _rom_placement()}]),
-         "entries name their system as a non-empty string", id="rom-locations-empty-system"),
-    case(_base_rom_locations(placements=[{"system": SYSTEM, "placement": _rom_placement(dir=None)}]),
-         "expected.rom_locations[gb] resolved no dir and states no caveat", id="rom-locations-silent-placement"),
-    case(_base_rom_locations(placements=[{"system": SYSTEM, "placement": _rom_placement(physical_dir=f"{HOME}/x",
-                                                                                        dir=None)}]),
-         "expected.rom_locations[gb].physical_dir without a dir", id="rom-locations-physical-without-dir"),
-    case(_base_rom_locations(placements=[{"system": SYSTEM, "placement": _rom_placement()}] * 2),
+         "rom_locations entry's system must be a {source, key} object", id="rom-locations-empty-system"),
+    case(_base_rom_locations(placements=[{"system": _pair(), "placement": _rom_placement(dir=None)}]),
+         "expected.rom_locations[('esde', 'gb')] resolved no dir and states no caveat",
+         id="rom-locations-silent-placement"),
+    case(_base_rom_locations(placements=[{"system": _pair(), "placement": _rom_placement(physical_dir=f"{HOME}/x",
+                                                                                         dir=None)}]),
+         "expected.rom_locations[('esde', 'gb')].physical_dir without a dir", id="rom-locations-physical-without-dir"),
+    case(_base_rom_locations(placements=[{"system": _pair(), "placement": _rom_placement()}] * 2),
          "names a system more than once", id="rom-locations-repeated-system"),
     case(_base_rom_locations(caveats=[{"code": "nope", "data": {}}]),
          "caveat code must be one of", id="rom-locations-unknown-code"),
@@ -1513,24 +1781,113 @@ ROM_LOCATIONS_CASES = [
          "rom_locations_query and rom_locations expectation", id="pair-rom-locations"),
 ]
 
-# Issue #584: an id resolves through the per-system table or the crosswalk,
-# never both, or states platform-unmapped.
-UNMAPPED = {"code": "platform-unmapped", "data": {"vocabulary": "screenscraper", "value": "6"}}
+# Issue #785: the translation is asserted in its projection, and the answer
+# states platform-unmapped (or platform-source-unknown) exactly when its pair is unknown.
+UNMAPPED = {"code": "platform-unmapped", "data": {"source": "screenscraper", "key": "6"}}
 PLATFORM_SYSTEMS_CASES = [
-    case(_base_platform_systems(systems="cps1"),
-         "expected.systems_for_platform.systems must be a list", id="platform-systems-not-list"),
-    case(_base_platform_systems(platforms=["arcade"]),
-         "resolves platforms or systems, never both", id="platform-systems-and-platforms"),
-    case(_base_platform_systems(systems=["cps1", "cps2"]),
-         "names one system at most", id="platform-systems-two-systems"),
+    case(_base_platform_systems(translation=_projection(conflict=[{"source": "esde", "key": "gb", "version": None}])),
+         "conflict names pairs exactly when", id="platform-systems-conflict-without-status"),
     case(_base_platform_systems(caveats=[UNMAPPED]),
-         "or state platform-unmapped", id="platform-systems-and-unmapped"),
-    case(_base_platform_systems(systems=[], matches=[]),
-         "or state platform-unmapped", id="platform-systems-neither-nor-unmapped"),
-    case(_base_platform_systems(matches=[{"system": "cps2", "status": "declared", "platforms": ["arcade"],
-                                          "tags_source": "catalogue"}]),
-         "matches a system its systems field does not name", id="platform-systems-foreign-match"),
+         "states the translation's own caveat for every unknown pair", id="platform-systems-known-and-unmapped"),
+    case(_base_platform_systems(translation=_projection("unknown")),
+         "every unknown pair states the one caveat of its cause", id="platform-systems-unknown-not-unmapped"),
+    case(_base_platform_systems(translation=_projection("unknown", caveats=[UNMAPPED]), caveats=[UNMAPPED]),
+         "matches nothing unless the pairs agree on a system", id="platform-systems-unknown-with-matches"),
+    case(_base_platform_systems(translation=_projection(intersection=[{"source": "esde", "status": "keys", "keys": [{"key": "cps1", "relation": "closeMatch"}]}])),
+         "relation one of", id="platform-systems-foreign-relation"),
+    case(_base_platform_systems(translation=_projection(intersection=[{"source": "mobygames", "status": "none", "keys": []}])),
+         "is not a source of the platform table", id="platform-systems-foreign-source"),
+    case(_base_platform_systems(translation=_projection(intersection=[{"source": "esde", "status": "none", "keys": []}])),
+         "must list every source of the table", id="platform-systems-missing-source"),
+    case(_base_platform_systems(matches=[{"system": _pair("nes"), "status": "declared", "platforms": ["nes"], "tags_source": "catalogue"}]),
+         "matches {'source': 'esde', 'key': 'nes'}, which the translation does not name",
+         id="platform-systems-match-the-translation-names-not"),
+    case(_base_platform_systems(translation=_with_exact_tag("cps1"), matches=[{"system": _pair("cps1-hack"), "status": "disabled", "platforms": ["cps1"], "tags_source": "catalogue"}]),
+         "matches {'source': 'esde', 'key': 'cps1-hack'}, which the translation does not name",
+         id="platform-systems-disabled-match-by-tag"),
+    case(_base_platform_ids(caveats=[{"code": "platform-unmapped", "data": {"source": "esde", "key": "cps1"}}]),
+         "states the translation's own caveat for every unknown pair", id="platform-ids-known-and-unmapped"),
+    case(_base_platform_ids(translation=_projection("unknown")),
+         "every unknown pair states the one caveat of its cause", id="platform-ids-unknown-not-unmapped"),
 ]
+
+def _unknown_pair(
+    source: str, key: str, code: str, version: str | None = None, stated_key: str | None = None, **data: Any
+) -> Vector:
+    """A forward answer to one unknown pair, stating *code* as its cause inside the translation and outside it.
+
+    The caveat names *stated_key* where one is given, and the pair's own key otherwise.
+    """
+    projection = _projection("unknown")
+    projection["pairs"][0].update(source=source, key=key, version=version)
+    caveat = {"code": code, "data": {"source": source, "key": key if stated_key is None else stated_key, **data}}
+    projection["caveats"] = [caveat]
+    return _base_platform_systems(translation=projection, matches=[], caveats=[caveat])
+
+
+SS_6 = {"source": "screenscraper", "key": "6"}
+ESDE_CPS1 = {"source": "esde", "key": "cps1"}
+
+
+def _meeting_through_parts(
+    named: Any, *, lifted: bool = True, conflict: bool = False, data: Any = None, times: int = 1
+) -> Vector:
+    """A forward answer to two known pairs, screenscraper/6 and esde/cps1, stating that they meet through parts or
+    overlaps.
+
+    The caveat names *named* (or carries *data*), is lifted onto the answer unless *lifted* is false, and rides
+    a conflict instead of an agreed intersection where *conflict* is true.
+    """
+    projection = _projection()
+    first = projection["pairs"][0]
+    projection["pairs"] = [first, {**first, **ESDE_CPS1}]
+    if conflict:
+        conflicting = [{k: pair[k] for k in ("source", "key", "version")} for pair in projection["pairs"]]
+        projection.update(intersection_status="conflict", intersection=[], conflict=conflicting)
+    pairs = {"sources": [p["source"] for p in named or ()], "keys": [p["key"] for p in named or ()]}
+    caveat = {"code": "platform-parts-unestablished", "data": pairs if data is None else data}
+    projection["caveats"] = [caveat] * times
+    return _base_platform_systems(
+        translation=projection, matches=[] if conflict else MATCHES_CPS1, caveats=[caveat] * times if lifted else []
+    )
+
+
+# #784 D31, D32, D35: each unknown pair states the one caveat of its cause, and a version on a bare
+# folder pair says it was not applied.
+CAUSE = "every unknown pair states the one caveat of its cause"
+PLATFORM_CAUSE_CASES = [
+    case(_unknown_pair("romm", "bubble", "platform-unmapped"), CAUSE, id="platform-excluded-key-stated-unmapped"),
+    case(_unknown_pair("romm", "dc", "platform-excluded", reason="r"), CAUSE, id="platform-unmapped-key-stated-excluded"),
+    case(_unknown_pair("mobygames", "1", "platform-unmapped"), CAUSE, id="platform-unknown-source-stated-unmapped"),
+    case(_unknown_pair("mobygames", "1", "platform-source-unknown", stated_key="2", sources=validate_vectors.PLATFORM_SOURCES),
+         CAUSE, id="platform-unknown-source-stated-for-another-key"),
+    case(_unknown_pair("folder", "nowhere", "platform-unmapped", version="1.0"),
+         "a version on a bare folder pair is stated as not applied", id="platform-folder-version-unstated"),
+    case(_base_platform_systems(vocabulary="screenscraper", value="6"),
+         "must carry exactly", id="platform-asked-pair-echoed-beside-the-translation"),
+]
+
+# #784 D40: pairs that meet only through parts or overlaps say so once, naming the known pairs that do, in pair order,
+# and the outer answer repeats it.
+PARTS = "platform-parts-unestablished names, as {sources, keys}, at least two known pairs"
+PLATFORM_PARTS_CASES = [
+    case(_meeting_through_parts([SS_6]), PARTS, id="platform-parts-name-one-pair"),
+    case(_meeting_through_parts([ESDE_CPS1, SS_6]), PARTS, id="platform-parts-out-of-pair-order"),
+    case(_meeting_through_parts([SS_6, {"source": "esde", "key": "gb"}]), PARTS, id="platform-parts-name-an-unasked-pair"),
+    # Zipped, the first two would name both pairs; the third source has no key, so the lists do not pair up.
+    case(_meeting_through_parts(None, data={"sources": ["screenscraper", "esde", "esde"], "keys": ["6", "cps1"]}),
+         PARTS, id="platform-parts-lists-of-two-lengths"),
+    case(_meeting_through_parts(None, data={"sources": ["screenscraper", "esde"], "keys": ["6", "cps1"], "rows": []}),
+         PARTS, id="platform-parts-carry-more-than-the-pairs"),
+    case(_meeting_through_parts([SS_6, ESDE_CPS1], times=2),
+         "is stated once, and only for pairs that agree on a system", id="platform-parts-stated-twice"),
+    case(_meeting_through_parts([SS_6, ESDE_CPS1], conflict=True),
+         "is stated once, and only for pairs that agree on a system", id="platform-parts-on-a-conflict"),
+    case(_meeting_through_parts([SS_6, ESDE_CPS1], lifted=False),
+         "states the translation's own caveat for every unknown pair and for pairs meeting through parts or overlaps",
+         id="platform-parts-not-lifted"),
+]
+
 
 AGGREGATE_CASES = [
     case(_base_aggregate(answers={}), "expected.aggregate must be a list", id="aggregate-not-list"),
@@ -1708,13 +2065,14 @@ REQUIREMENT_CASES = [
     case(_base_firmware(cores=[_core(requirements=[{**_requirement(), "stray": 1}])]),
          "each firmware requirement must be exactly the fields", id="requirement-stray-field"),
     case(_base_firmware(cores=[_core(requirements=[_requirement(system="")])]),
-         "firmware requirement system must be a non-empty string", id="requirement-empty-system"),
+         "firmware requirement system must be a {source, key} object", id="requirement-empty-system"),
     case(_base_firmware(cores=[_core(requirements=[_requirement(need="nope")], requirements_met=None)]),
          "firmware requirement need must be one of", id="requirement-need-unknown"),
     case(_base_firmware(cores=[_core(requirements=[_requirement(system_source="nope")])]),
          "firmware requirement system_source must be one of", id="requirement-system-source-unknown"),
     case(_base_firmware(cores=[_core(requirements=[_requirement(system_source="none")])]),
-         "with no source for the system the slug must be", id="requirement-none-source-named-system"),
+         "a requirement's system is '_unknown' exactly where nothing names it",
+         id="requirement-none-source-named-system"),
     case(_base_firmware(cores=[_core(requirements=[_requirement(path="/elsewhere/gb_bios.bin")])]),
          "must be the absolute destination under the root", id="requirement-path-outside-root"),
     # A link leading out of the root admits the one target its statement
@@ -2031,12 +2389,12 @@ UNCLAIMED_CASES = [
          "identified content carries the table's own name", id="unclaimed-identified-undescribed"),
     case(_base_firmware(hash_checked=True, unclaimed=[_named(description=7)]),
          "as a non-empty string", id="unclaimed-description-not-a-string"),
-    case(_base_firmware(unclaimed=[_unclaimed(console="psx")]),
+    case(_base_firmware(unclaimed=[_unclaimed(console=_pair("psx"))]),
          "an unidentified file says nothing about itself", id="unclaimed-unidentified-with-a-console"),
     case(_base_firmware(unclaimed=[_unclaimed(concerns=[{"emulator": "x", "relation": "declares"}])]),
          "an unidentified file says nothing about itself", id="unclaimed-unidentified-with-a-concern"),
     case(_base_firmware(unclaimed=[_unclaimed(console="")]),
-         "console must be a non-empty system id or null", id="unclaimed-empty-console"),
+         "an unclaimed file's console must be a {source, key} object", id="unclaimed-empty-console"),
     case(_base_firmware(hash_checked=True,
                         unclaimed=[_named(concerns=[{"emulator": "x"}])]),
          "each unclaimed concern must be exactly the fields", id="unclaimed-concern-missing-field"),
@@ -2114,9 +2472,12 @@ ALL_CASES = [
     *ENTRY_CASES,
     *CATALOGUE_CASES,
     *LAUNCHABLE_CASES,
+    *RESOLUTION_CASES,
     *SYSTEMS_CASES,
     *ROM_LOCATIONS_CASES,
     *PLATFORM_SYSTEMS_CASES,
+    *PLATFORM_CAUSE_CASES,
+    *PLATFORM_PARTS_CASES,
     *AGGREGATE_CASES,
     *FIRMWARE_SHAPE_CASES,
     *FIRMWARE_CORE_CASES,
@@ -2133,6 +2494,19 @@ def test_the_validator_refuses(vector, message):
     """One invalid vector, and the rule that must be the one to catch it."""
     with pytest.raises(VectorError, match=re.escape(message)):
         validate_machines_vector(vector)
+
+
+def test_pairs_that_meet_through_parts_and_say_so_pass():
+    # #784 D40: the two known pairs named in pair order, inside the translation and lifted outside it.
+    validate_machines_vector(_meeting_through_parts([SS_6, ESDE_CPS1]))
+
+
+def test_a_group_whose_slots_are_not_established_passes():
+    # null is "which slots read it is not established" (#577 D24), not a
+    # malformed list.
+    validate_machines_vector(
+        _base_placement(file_set=_file_set(state="observed", files=["a.srm"], groups=[_group(slots=None, size_fixed=None)]))
+    )
 
 
 class TestTheFileLevelRules:
@@ -2240,6 +2614,19 @@ class TestTheFileLevelRules:
 # vector would pass the whole table above, and each of these is a state the
 # corpus is allowed to reach — several of them only reachable on real machines.
 ACCEPTED_CASES = [
+    pytest.param(_with(_base_launchable(), launchable_query={"system": ["esde", "gb"], "content_path": ROM}),
+                 id="a-question-asked-by-one-pair"),
+    pytest.param(_with(_base_launchable(), launchable_query={"system": [["libretro", "Nintendo - Game Boy", "1.0"],
+                                                                        ["romm", "gb"]], "content_path": ROM}),
+                 id="a-question-asked-by-several-pairs"),
+    pytest.param(_unresolved("sfc", "snes"), id="pairs-naming-several-systems-list-them-as-candidates"),
+    pytest.param(_base_platform_ids(system=None, status=None, tags_source=None, platforms=[],
+                                    resolution={**_resolution(), "status": "conflict", "system": None,
+                                                "relation": None},
+                                    caveats=[{"code": "system-pairs-conflict", "data": {}}]),
+                 id="platform-ids-for-pairs-naming-no-single-system"),
+    pytest.param(_base_firmware(cores=[_core(requirements=[_requirement(system="_unknown", system_source="none")])]),
+                 id="a-requirement-nothing-names-the-system-of"),
     pytest.param(_with(_base_placement(), savefile_query={"content_path": ROM, "cwd": "/home/deck/launch"}),
                  id="a-save-question-asked-with-a-working-folder"),
     pytest.param(_with(_base_entry(), entry_savefile_query={"system": SYSTEM, "cwd": "/home/deck/launch"}),
@@ -2269,7 +2656,7 @@ ACCEPTED_CASES = [
     pytest.param(_with(_vector(), inaccessible=["/mnt/card"], unlistable=["/saves"]),
                  id="the-two-unreadable-lists-apart"),
     pytest.param(_base_entry({"unresolved": {"code": "standalone-unsupported",
-                                             "data": {"label": "PPSSPP", "system": "psp"}}}),
+                                             "data": {"label": "PPSSPP", "source": "esde", "key": "psp"}}}),
                  id="a-standalone-entry-answering-unresolved"),
     pytest.param(_base_placement(needs=["content_dir", "library_name", "save_id"],
                                  file_set=_file_set(state="declared", files=["<save_id>.bin"]),
@@ -2346,7 +2733,7 @@ ACCEPTED_CASES = [
     # entry it identifies carries a description and no name at all.
     pytest.param(_base_firmware(
         hash_checked=True,
-        unclaimed=[_named(identity=_identity(sha1=None), known_as=[], console="psx",
+        unclaimed=[_named(identity=_identity(sha1=None), known_as=[], console=_pair("psx"),
                           description="SCPH-1001, DTL-H1001 (v2.0 05-07-95 A)",
                           concerns=[{"emulator": "DUCKSTATION", "relation": "recognises"}])],
     ), id="an-unclaimed-file-a-content-keyed-table-identified"),
@@ -2413,6 +2800,20 @@ ACCEPTED_CASES = [
     pytest.param(_base_firmware(cores=[_unchecked_option_core("by-name-then-content")]),
                  id="an-unchecked-option-without-identity-on-a-content-recognising-route"),
     pytest.param(_base_launchable(installers=[]), id="a-needs-installation-verdict-nothing-here-installs"),
+    # Several named systems that answer alike: the shared answer, whose entries
+    # name no system, beside the candidates (#784 D62, D65).
+    pytest.param(_shared_catalogue(), id="a-shared-catalogue-answer-names-no-system-on-its-entries"),
+    # The installers of a shared needs-installation verdict: their entries
+    # name no system either. No packaged install-first record covers two
+    # systems one pair names, so only this shape reaches the branch.
+    pytest.param(
+        _base_launchable(
+            installers=[{"emulator": "RPCS3", "entry": _installer_entry(system=None)}],
+            caveats=[{"code": "system-unanimous", "data": {}}],
+            resolution=_shared_catalogue()["expected"]["catalogue"]["resolution"],
+        ),
+        id="a-shared-needs-installation-verdict-whose-installers-name-no-system",
+    ),
     pytest.param(_base_launchable(verdict="unknown", installers=None), id="no-installers-off-their-verdict"),
     pytest.param(_launchable_boot(boots={"file": BOOT_FILE, "disc_root": "/roms/ps3/Game.ps3"}),
                  id="a-launchable-entry-boots-a-file-from-its-disc"),
@@ -2491,6 +2892,11 @@ class TestTheQueryRegistryIsWhatTheValidatorAccepts:
         "verify": True,
         "size": 1,
         "vocabulary": "igdb",
+        "pairs": [["romm", "genesis"]],
+        # The two entries a save-portability query compares are two labels,
+        # and one entry named twice is refused on its own.
+        "source": "Source",
+        "target": "Target",
     }
 
     def _query(self, fields: Any) -> Vector:
@@ -2610,6 +3016,32 @@ class TestTheVocabularyIsOneVocabulary:
     def test_the_validator_knows_every_code_atlas_can_emit(self):
         assert sorted(self._caveat_codes() - validate_vectors.KNOWN_CAVEAT_CODES) == []
 
+    def test_the_platform_mirrors_are_atlas_own(self):
+        # The validator spells the folder vocabularies and the unknown-pair codes without importing atlas.
+        assert validate_vectors.PLATFORM_FOLDER_SOURCES == atlas.FOLDER_SOURCES
+        assert validate_vectors.PLATFORM_FOLDER_SOURCE == atlas.FOLDER_SOURCE
+        assert validate_vectors.PLATFORM_UNKNOWN_PAIR_CODES == UNKNOWN_PAIR_CODES
+        assert validate_vectors.PLATFORM_PARTS_UNESTABLISHED == atlas.CAVEAT_PLATFORM_PARTS_UNESTABLISHED
+        assert validate_vectors.PLATFORM_LIFTED_CODES == LIFTED_CODES
+
+    def test_the_system_mirrors_are_atlas_own(self):
+        # A system as an answer names it, the resolution block, the tiers it may name a system in, the codes
+        # one of which says why it named none, and the sentinel a requirement's system may hold (#784 D47, D49).
+        resolution = SystemResolution("resolved", ("esde", "gb"), "exactMatch")
+        assert validate_vectors.SYSTEM_PAIR_FIELDS == set(system_contract(("esde", "gb")))
+        assert validate_vectors.RESOLUTION_FIELDS == set(resolution_contract(resolution) or {})
+        assert validate_vectors.RESOLUTION_RELATIONS == set(SYSTEM_TIERS)
+        assert set(validate_vectors.RESOLUTION_STATUS_REASONS) == set(atlas.SYSTEM_RESOLUTION_STATUSES)
+        assert validate_vectors.KNOWN_PLATFORM_STATUSES == set(atlas.PLATFORM_SYSTEM_STATUSES)
+        assert validate_vectors.UNRESOLVED_SYSTEM_CODES == {
+            atlas.CAVEAT_SYSTEM_UNKNOWN,
+            atlas.CAVEAT_SYSTEM_AMBIGUOUS,
+            atlas.CAVEAT_SYSTEM_UNANIMOUS,
+            atlas.CAVEAT_SYSTEM_PAIRS_CONFLICT,
+        }
+        assert validate_vectors.RESOLUTION_STATUS_REASONS[atlas.RESOLUTION_UNANIMOUS] == atlas.CAVEAT_SYSTEM_UNANIMOUS
+        assert atlas.SYSTEM_SENTINELS == (validate_vectors.UNKNOWN_SYSTEM,)
+
     def test_the_validator_knows_no_code_atlas_cannot_emit(self):
         assert sorted(validate_vectors.KNOWN_CAVEAT_CODES - self._caveat_codes()) == []
 
@@ -2648,6 +3080,16 @@ class TestTheVocabularyIsOneVocabulary:
 
     def test_the_role_vocabularies_match(self):
         assert validate_vectors.KNOWN_ROLES == set(atlas.ROLES)
+
+    def test_the_save_portability_vocabularies_match(self):
+        # The verdicts in order too: the summary is the most severe of the
+        # parts, and severity is the position in this list.
+        assert validate_vectors.KNOWN_PORTABILITY_VERDICTS == list(atlas.PORTABILITY_VERDICTS)
+        assert validate_vectors.KNOWN_SAVE_MOVES == list(atlas.SAVE_MOVES)
+        assert validate_vectors.KNOWN_SAVE_MEMORIES == set(atlas.SAVE_MEMORIES)
+
+    def test_the_save_region_vocabulary_matches(self):
+        assert validate_vectors.KNOWN_SAVE_REGIONS == set(atlas.SAVE_REGIONS)
 
     def test_the_role_vocabulary_itself_is_pinned(self):
         """A role is consumer surface, so growing the set is a deliberate edit.
@@ -2937,7 +3379,7 @@ class TestTheLaunchAnswerIsValidated:
 
     def entry(self, **overrides: Any) -> dict[str, Any]:
         return {
-            "system": "gc",
+            "system": _pair("gc"),
             "label": "Dolphin (Standalone)",
             "kind": "standalone",
             "core_so": None,
@@ -3005,3 +3447,49 @@ class TestTheLaunchAnswerIsValidated:
         wrong_fields = self.entry(launcher={"path": "/x"})
         with pytest.raises(validate_vectors.VectorError, match="launcher must be exactly the fields"):
             _validate_emulator("v", wrong_fields)
+
+
+def _portability_vector(name: str) -> dict[str, Any]:
+    """One vector of the save-portability corpus, as a fresh copy to break."""
+    path = Path(__file__).resolve().parents[1] / "vectors" / "machines" / "save-portability.json"
+    vectors = json.loads(path.read_text(encoding="utf-8"))["vectors"]
+    return json.loads(json.dumps(next(v for v in vectors if v["name"] == name)))
+
+
+class TestTheSavePortabilityShape:
+    LOST_CARD = "psx-a-second-card-the-target-keeps-none-of-does-not-carry-over"
+
+    def test_the_corpus_vector_passes(self):
+        validate_machines_vector(_portability_vector(self.LOST_CARD))
+
+    def test_a_query_naming_one_entry_twice_is_refused(self):
+        vector = _portability_vector(self.LOST_CARD)
+        vector["input"]["save_portability_query"]["target"] = vector["input"]["save_portability_query"]["source"]
+        with pytest.raises(VectorError, match="names one entry twice"):
+            validate_machines_vector(vector)
+
+    def test_a_summary_milder_than_a_part_is_refused(self):
+        vector = _portability_vector(self.LOST_CARD)
+        vector["expected"]["save_portability"]["verdict"] = "same-files"
+        with pytest.raises(VectorError, match="milder than one of its parts"):
+            validate_machines_vector(vector)
+
+    def test_moves_on_a_part_that_is_not_same_data_are_refused(self):
+        vector = _portability_vector(self.LOST_CARD)
+        vector["expected"]["save_portability"]["parts"][0]["moves"] = ["name"]
+        with pytest.raises(VectorError, match="moves stand exactly"):
+            validate_machines_vector(vector)
+
+    def test_a_part_region_outside_the_vocabulary_is_refused(self):
+        vector = _portability_vector(self.LOST_CARD)
+        vector["expected"]["save_portability"]["parts"][0]["region"] = "KOR"
+        with pytest.raises(VectorError, match="region must be null or one of"):
+            validate_machines_vector(vector)
+
+    def test_a_not_readable_part_may_name_the_targets_group(self):
+        # A part RetroArch loads as it lies into a layout of the target's own
+        # is lost although the target keeps a file for it, which its group names.
+        vector = _portability_vector(self.LOST_CARD)
+        parts = vector["expected"]["save_portability"]["parts"]
+        parts[1]["target_group"] = parts[0]["target_group"]
+        validate_machines_vector(vector)

@@ -27,6 +27,7 @@ from atlas import placement, retroarch_cfg
 from atlas.firmware import CORE_DECLARATION_STATES
 from atlas.machine import FixtureMachine
 from tests.corpus import caveat_blocks, expected_blocks
+from tests.platform_projection import with_projected_resolutions, with_projected_translation
 from scripts import validate_vectors
 from atlas.contract import (
     catalogue_contract,
@@ -41,6 +42,7 @@ from atlas.contract import (
     extra_content_contract,
     package_install_contract,
     launch_command_contract,
+    save_portability_contract,
     firmware_contract,
     identification_contract,
     installation_answers_contract,
@@ -178,14 +180,20 @@ def _roots(installs, query, name):
 
 def _systems_for_platform(installs, query, name):
     install = _select(installs, query.get("installation"), name)
-    return platform_systems_contract(
-        install.systems_for_platform(query["vocabulary"], query["value"])
+    return with_projected_translation(
+        platform_systems_contract(install.systems_for_platform(query["vocabulary"], query["value"]))
     )
+
+
+def _systems_for_platforms(installs, query, name):
+    install = _select(installs, query.get("installation"), name)
+    pairs = [tuple(pair) for pair in query["pairs"]]
+    return with_projected_translation(platform_systems_contract(install.systems_for_platforms(pairs)))
 
 
 def _platform_ids(installs, query, name):
     install = _select(installs, query.get("installation"), name)
-    return system_platforms_contract(install.platform_ids(query["system"]))
+    return with_projected_translation(system_platforms_contract(install.platform_ids(query["system"])))
 
 
 def _launchable(installs, query, name):
@@ -216,6 +224,20 @@ def _package_install_command(installs, query, name):
     )
 
 
+def _save_portability(installs, query, name):
+    install = _select(installs, query.get("installation"), name)
+    return save_portability_contract(
+        install.save_portability(
+            query["system"],
+            source=query["source"],
+            target=query["target"],
+            content_path=query.get("content_path"),
+            cwd=query.get("cwd"),
+            appendconfig=_appendconfig(query),
+        )
+    )
+
+
 def _appendconfig(query) -> tuple[str, ...]:
     """The appended files as the question takes them — the vector spells RetroArch's one '|'-joined value."""
     return (query["appendconfig"],) if "appendconfig" in query else ()
@@ -227,6 +249,7 @@ def _savefile_location(installs, query, name):
         install.savefile_location(
             content_path=query.get("content_path"),
             core_so=query.get("core_so"),
+            system=query.get("system"),
             cwd=query.get("cwd"),
             appendconfig=_appendconfig(query),
         )
@@ -352,12 +375,14 @@ QUESTIONS = {
     "catalogue": ("catalogue_query", _catalogue),
     "systems": ("systems_query", _systems),
     "systems_for_platform": ("platform_systems_query", _systems_for_platform),
+    "systems_for_platforms": ("platform_pairs_query", _systems_for_platforms),
     "platform_ids": ("platform_ids_query", _platform_ids),
     "roots": ("roots_query", _roots),
     "launchable": ("launchable_query", _launchable),
     "launch_command": ("launch_command_query", _launch_command),
     "extra_content_folders": ("extra_content_query", _extra_content_folders),
     "package_install_command": ("package_install_query", _package_install_command),
+    "save_portability": ("save_portability_query", _save_portability),
     "rom_location": ("rom_location_query", _rom_location),
     "rom_locations": ("rom_locations_query", _rom_locations),
     "aggregate": ("aggregate_query", _aggregate),
@@ -396,7 +421,7 @@ def test_machine_vector(vector):
         assert key in QUESTIONS, f"{name}: the runner cannot ask for expected.{key}"
         query_key, ask = QUESTIONS[key]
         assert query_key in inp, f"{name}: expected.{key} needs input.{query_key} to ask it"
-        assert ask(installs, inp[query_key], name) == expectation, rationale
+        assert with_projected_resolutions(ask(installs, inp[query_key], name)) == expectation, rationale
 
 
 class TestEveryCodeTheCorpusCanShowIsInTheCorpus:
@@ -410,7 +435,7 @@ class TestEveryCodeTheCorpusCanShowIsInTheCorpus:
     covered or named below, never silently neither.
     """
 
-    # Two exceptions, each with the test that reaches the state behind it.
+    # Three exceptions, each with the test that reaches the state behind it.
     # Detection triggers on the marker, so a machine without one has no
     # installation for a vector to ask at all — a RetroDECK found by its deploy
     # states its missing marker as 'not-set-up' instead; it is covered by a
@@ -428,7 +453,16 @@ class TestEveryCodeTheCorpusCanShowIsInTheCorpus:
     # tests/test_oddities.py::TestAModeWhosePrimaryGroupDeclaresNoFiles. The
     # sibling test below asserts the moment a vector covers either one, and a
     # human then removes its entry.
-    UNREACHABLE_BY_FIXTURE = {"marker-missing", "filenames-unverified"}
+    # 'save-record-ambiguous' is said where two entries a record holds for one
+    # system's ES-DE names state different files (#784 D50). Measured over the
+    # table keys that reach two or more ES-DE names against every packaged
+    # save-memory and save-format record, no held entries disagree (a name left
+    # uncovered is 'save-record-partial', not this), so no fixture machine can
+    # reach it. Crafted records hold it:
+    # tests/test_installations.py::TestASaveQuestionKeysItsRecordByTheSystemAsked
+    # ::test_two_entries_the_record_holds_that_differ_key_no_record and
+    # tests/test_save_portability.py::TestARecordFiledUnderSeveralNames.
+    UNREACHABLE_BY_FIXTURE = {"marker-missing", "filenames-unverified", "save-record-ambiguous"}
 
     def _exported_codes(self) -> set[str]:
         families = ("CAVEAT_", "HEALTH_ISSUE_", "UNRESOLVED_")
@@ -1097,7 +1131,7 @@ class TestTheGrammarRefusesContradictions:
             systems_query={},
             expected={
                 "installations": [self._INSTALLATION],
-                "systems": {"systems": ["n64"], "caveats": self._UNREAD},
+                "systems": {"systems": [{"source": "esde", "key": "n64"}], "caveats": self._UNREAD},
             },
         )
         with pytest.raises(validate_vectors.VectorError, match="states systems"):
@@ -1186,7 +1220,7 @@ class TestTheGrammarRefusesContradictions:
                 "catalogue": {
                     "entries": [
                         {
-                            "system": "n64",
+                            "system": {"source": "esde", "key": "n64"},
                             "label": "ParaLLEl N64",
                             "kind": "libretro",
                             "core_so": "parallel_n64_libretro.so",
@@ -1200,6 +1234,13 @@ class TestTheGrammarRefusesContradictions:
                         }
                     ],
                     "caveats": self._UNREAD,
+                    "resolution": {
+                        "status": "resolved",
+                        "system": {"source": "esde", "key": "n64"},
+                        "relation": "exactMatch",
+                        "candidates": [],
+                        "translation": None,
+                    },
                 },
             },
         )
@@ -1355,6 +1396,16 @@ class TestEveryIdentityIsAWordTheCommandCarries:
         """What a client joins on: which emulator, and which row of the launch list."""
         return [(row.emulator, row.declared_index) for row in rows]
 
+    @staticmethod
+    def _catalogue_apart_firmware_alike(catalogue: Any, firmware: Any) -> bool:
+        """The catalogue answer ambiguous beside a unanimous firmware answer, which compares its cores as a set (#784 D63)."""
+        return (
+            catalogue.resolution is not None
+            and catalogue.resolution.status == "ambiguous"
+            and firmware.resolution is not None
+            and firmware.resolution.status == "unanimous"
+        )
+
     def test_where_both_answers_name_emulators_they_name_the_same_ones(self):
         # The join, over every catalogue the corpus declares: the same emulator
         # under the same identity and the same declared position, whichever
@@ -1377,10 +1428,23 @@ class TestEveryIdentityIsAWordTheCommandCarries:
         # (a-bare-retroarch-derives-its-emulator-list-from-the-cores answers
         # label None against the catalogue's "mGBA") while both sides name
         # mgba_libretro.so. That asymmetry is the argument for the fields.
+        #
+        # Where the asked pairs name several systems, the catalogue answer
+        # compares their entries in launch order, with their positions and
+        # selections, and the firmware answer its cores as a set (#784 D63):
+        # candidates whose entries are the same cores in another order — a
+        # gamelist selection moved one, or the catalogue declares them in
+        # another order — leave the catalogue answer ambiguous and empty
+        # beside a unanimous firmware answer that names the cores. That
+        # pairing is the decision, not a dropped field, so it is left out of
+        # the join.
         wrong = []
         for name, install, system, answer, _content in self._catalogue_answers():
+            firmware_answer = install.firmware_for_system(system=system)
+            if self._catalogue_apart_firmware_alike(answer, firmware_answer):
+                continue
             catalogue = self._sorted(self._pairs(answer.entries))
-            firmware = self._sorted(self._pairs(install.firmware_for_system(system=system).cores))
+            firmware = self._sorted(self._pairs(firmware_answer.cores))
             if firmware != catalogue:
                 wrong.append(f"{name}: catalogue {catalogue} vs firmware {firmware}")
         assert wrong == []
@@ -1392,13 +1456,20 @@ class TestEveryIdentityIsAWordTheCommandCarries:
         # passes content_path=None), so no per-game entry can match there,
         # while the catalogue answer promotes the row the gamelist names. Asked
         # without a content path, the two orders are identical — and this is
-        # what says the sort above hides nothing else.
+        # what says the sort above hides nothing else. The second is the shared
+        # answer several named systems give alike: its firmware cores are listed
+        # by core file name, an order no candidate declares; and beside a
+        # unanimous firmware answer, the ambiguous catalogue answer of
+        # candidates whose entries differ in order (#784 D63).
         wrong = []
         for name, install, system, answer, content in self._catalogue_answers():
-            if content is not None:
+            if content is not None or answer.resolution is not None and answer.resolution.status == "unanimous":
+                continue
+            firmware_answer = install.firmware_for_system(system=system)
+            if self._catalogue_apart_firmware_alike(answer, firmware_answer):
                 continue
             catalogue = self._pairs(answer.entries)
-            firmware = self._pairs(install.firmware_for_system(system=system).cores)
+            firmware = self._pairs(firmware_answer.cores)
             if firmware != catalogue:
                 wrong.append(f"{name}: catalogue {catalogue} vs firmware {firmware}")
         assert wrong == []

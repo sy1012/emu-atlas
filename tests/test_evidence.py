@@ -348,10 +348,16 @@ def _answers(handle, skip: tuple[str, ...] = ()) -> dict[str, tuple[str, ...]]:
         "systems_for_platform": lambda: tuple(
             c.code for c in handle.systems_for_platform("igdb", "gb").caveats
         ),
+        "systems_for_platforms": lambda: tuple(
+            c.code for c in handle.systems_for_platforms([("igdb", "gb"), ("folder", "gb")]).caveats
+        ),
         "platform_ids": lambda: tuple(c.code for c in handle.platform_ids(SYSTEM).caveats),
         "emulators_for": lambda: tuple(c.code for c in handle.emulators_for(SYSTEM).caveats),
         "launchable": lambda: tuple(c.code for c in handle.launchable(SYSTEM, "/roms/gb/Game.gb").caveats),
         "launch_command": lambda: tuple(c.code for c in handle.launch_command(SYSTEM, "/roms/gb/Game.gb").caveats),
+        "save_portability": lambda: tuple(
+            c.code for c in handle.save_portability(SYSTEM, source="Gambatte", target="mGBA").caveats
+        ),
         "extra_content_folders": lambda: tuple(c.code for c in handle.extra_content_folders(SYSTEM).caveats),
         "package_install_command": lambda: tuple(
             c.code for c in handle.package_install_command(SYSTEM, "/roms/gb/Game.pkg").caveats

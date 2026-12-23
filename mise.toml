@@ -1,6 +1,9 @@
 [tools]
-python = "3.12"  # runs the tests and the vector harness (pytest)
-uv = "0.10.2"    # creates the venv and installs the package + test deps
+# Runs the tests and the vector harness (pytest). 3.14 is the first interpreter
+# with compression.zstd (PEP 784), so a local run takes the side of the squashfs
+# reader's codec gate where it is open.
+python = "3.14"
+uv = "0.10.2"  # creates the venv and installs the package + test deps
 
 [env]
 _.python.venv = { path = ".venv", create = true }
@@ -40,11 +43,49 @@ description = "Regenerate docs/research/coverage-matrix.md from this tree and fo
 # last command, `deno fmt`, not to the script.
 run = "python scripts/generate_coverage_matrix.py && deno fmt docs/research/coverage-matrix.md"
 
+[tasks.snapshot-platforms]
+description = "Re-record the projection of every single-key platform answer in tests/data/platform_projection.json"
+# Renewing is a statement that every key the snapshot test names was meant to
+# move, so this runs by hand after reading that list, never as part of a gate.
+run = "python scripts/snapshot_platform_projection.py"
+
+[tasks."setup:remote-target"]
+description = "Set another machine up as a remote target, or repair it: the dispatcher and the build host's key's one authorized_keys line there, the key and the target's entry in ~/.config/emu-atlas-dev/ here (--print: a script to run on a target this machine cannot log into yet)"
+raw = true
+usage = '''
+arg "<name>" help="The name to give the target: letters, digits, '.', '_' and '-'."
+arg "<destination>" help="What your own ssh reaches the target as: user@address, or an alias from your SSH config."
+flag "--print" help="Log into nothing: print a script to run on the target, then run the setup again without --print."
+'''
+# `raw` because a login may ask for a password or about a host key on the
+# terminal. The arguments arrive through the usage spec's variables: without
+# one, mise appends them to the last line of a multi-line run. `--` so a name
+# or destination is never read as an option.
+run = '''
+exec python scripts/setup_remote_target.py ${usage_print:+--print} -- "$usage_name" "$usage_destination"
+'''
+
+[tasks.ask]
+description = "Ask atlas one question, here or with --target <name> on a remote target: mise run ask [--target <name>] -- <question>"
+# One line and no usage spec: mise appends the arguments to that line, each
+# quoted as one word, and leaves a later --target to the question
+# (save-portability --target <label>); a usage spec would take it out. The
+# script reads its own --target only as the first argument. `raw` so the
+# answer reaches stdout untouched, whatever output mode mise is set to.
+raw = true
+run = "python scripts/ask.py ask"
+
+[tasks.probe]
+description = "Run a probe script of scripts/probes/, here or with --target <name> on a remote target: mise run probe [--target <name>] <script> [arguments]"
+# As the ask task: one line, no usage spec, raw.
+raw = true
+run = "python scripts/ask.py probe"
+
 [tasks.test-oldest]
 description = "Run the tests on the oldest supported interpreter (the floor `test` does not cover)"
-# Pre-push and pre-release, not part of `test`: this one needs its own venv and, the
-# first time, an interpreter download. The floor comes from pyproject's requires-python
-# (">=3.12" -> "3.12") so the number is not repeated here. The venv is a separate
+# By hand, not part of `test` or the gate: this one needs its own venv and, the first
+# time, an interpreter download. The floor comes from pyproject's requires-python
+# (">=X.Y" -> "X.Y") so the number is not repeated here. The venv is a separate
 # directory and the interpreter is called by its own path on purpose: .venv is the
 # activated one, and a console script inside it pins its interpreter in the shebang, so
 # neither PATH nor `mise x python@<floor>` can redirect it. --clear rebuilds that venv on

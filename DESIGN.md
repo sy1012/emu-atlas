@@ -470,52 +470,97 @@ not a data set to re-ship — and each release publishes them as a versioned art
 
 ## Vocabulary
 
-**The canonical ids are ES-DE's system names**, packaged and cited (`atlas/data/system_ids.json`, read by
-`atlas.systems`). ES-DE's vocabulary is the canonical one because it is the vocabulary a frontend catalogue on the
-machine actually declares — the questions answer about names that exist there, not about names atlas invented — and the
-id set is pinned to the `es_systems.xml` of a stated build, so membership is checkable rather than an opinion. A test
-parses that build's file and asserts set-identity, which is what keeps the snapshot honest as the build moves.
+**A question that names a system takes a bare name, one `(source, key[, version])` pair, or several pairs** (#784 D43,
+D44, D49). Each installation has its own catalogue sources — ES-DE's names on every ES-DE frontend, RetroDECK's own
+beside them on RetroDECK, the libretro database names its cores declare on a bare RetroArch — and a bare name is the
+short form of a pair in the first of them. A pair in an own source is read live against the machine's catalogue, exactly
+as spelled; a pair in any other source of the platform table below goes through the table into the own sources, exact
+matches first, then the systems the pairs are a part of, then the systems they are wider than, and never a related one.
+Several pairs are intersected the way the platform questions intersect them. Where that names one system the
+installation holds, the question answers for it; where it names several, the question asks each as if it had been named
+alone and answers the one answer they all give, naming no system (#784 D62–D65) — `platform_ids`, which answers about
+the asked name's standing, asks none; where they answer differently, where it names none, or where the pairs conflict,
+the question answers its empty or unknown form and a caveat says why, naming the candidates where there are several —
+atlas picks none either way. An entry of such a shared answer asks its own placement questions of every candidate's
+entry the same way: where they refuse alike it refuses with their reason — naming every candidate where the refusal
+names the entry's system, as it stands where it names none — and where they differ with `system-ambiguous` (#784 D66,
+D67, D69, D71). The first tier that names any system decides, held here or not; a later tier is never tried. A system
+the installation does not hold, read live or reached through the table, is no system here (#784 D53) — a system atlas
+names by a cited pair is held only where a core it is cited for is installed, and one an ES-DE catalogue declares
+without an `<extension>` list or a `<command>` is not held, because ES-DE skips it wholesale (#784 D58); such a
+declaration in the custom file shadows nothing, so a bundled declaration of the same name that ES-DE loads is the system
+(#784 D59) — and the unknown form states as much about the catalogue as the resolved form would; the one exception is
+`platform_ids`, the question about a name's standing itself, which keeps such a name as the system it spells with its
+status `absent` or `disabled` — `absent` for a skipped one, which `systems()` and `rom_locations()` do not list either,
+and no question that lists systems counts as declared (#784 D61). An answer about a system states the resolution beside
+it, and the resolution states how it ended — resolved, unknown, ambiguous, unanimous or conflict — so a client branches
+on that rather than on caveat codes. `savefile_location` takes a system only to key a core's recorded file set, so what
+resolving it said leads its placement's caveats instead, and RetroDECK's `gamelist_selections`, whose answer has no
+caveats, refuses a system that does not resolve to one. Every answer field that names a system is a `{source, key}`
+pair. The source decides the route, so there is no fallback between them: a client whose vocabulary comes from another
+source sends pairs, and one that read the installation's catalogue, or reuses a system an answer named, sends the name.
+`atlas/data/system_ids.json` still lists the system names one catalogue declares (RetroDECK 0.10.9b), pinned by a test
+that parses that build's file; #797 replaces it with the table.
 
-**atlas carries no foreign product's system vocabulary.** No library manager's system slugs as the ids its questions
-take — not as a table, not as a translator. Such a per-product naming dialect is world knowledge atlas cannot check
-against any machine: it is versioned by someone else, it changes without telling atlas, and shipping it would put the
-mapping two releases away from the client that depends on it, so a wrong entry would be atlas's bug to ship and the
-client's bug to suffer.
+_Settled (issue #784, cut #785):_ **one cited table maps the keys of every included source onto one another, and atlas
+adds no vocabulary of its own.** Its unit is a _row_: one system at the finest distinction any source makes — the common
+refinement of the sources' partitions, so ES-DE's `genesis`, `megadrive` and `megadrivejp` are three rows because ES-DE
+keeps them apart, while RomM's `genesis` slug and Batocera's `megadrive` key each cover all three. A key maps to a set
+of rows; two keys of one source for the same system (a renamed folder, a duplicate slug) are two keys on one row, and a
+key no other source names is a row of its own, so "no key in any other source" is an answer. Rows are internal to the
+loader: their working names appear in no answer, API, CLI output or vector.
 
-So a product's own system mapping belongs to whoever holds that vocabulary, and atlas gives them the target set to check
-it against: `known_systems()` and `from_esde_system(name)`. The worked example is Tender, whose ADR-0010 owns its
-RomM-slug normalization; validating its targets against `known_systems()` is what turns "this platform answers nothing"
-from a silent miss into a failing test on the side that can fix it. The failure being prevented is one specific one: an
-identifier no catalogue declares reaches a question, the question answers "no emulator for that system", and a
-vocabulary mistake has been read as a fact about the machine.
+A key covers each of its rows whole, unless a reviewed override says it covers only part of a row or overlaps it. The
+relation of one source's key to the asked one follows from the row sets and those overrides together, and is stated in
+the SKOS mapping names: `exactMatch` for the asked key itself and for a key covering the same systems whole,
+`broadMatch` when the other key wholly covers the asked one and more (its vocabulary is coarser there), `narrowMatch`
+when the asked key wholly covers the other (finer — several keys are a fact about that vocabulary, never uncertainty),
+and `relatedMatch` otherwise: an overlap, as a romset has with a system, or two parts of one system. A row an override
+declares a content subset of another (EmuDeck's `sneshd` of the SNES) is a part of that row in every answer. Each
+relation is the inverse of the way back. A question takes `(source, key)` pairs; the answer gives, per pair and for the
+intersection of all pairs, every source's keys with relation and citation, or `none`. The intersection carries how much
+of each shared row the pairs cover together — whole only where every pair covers it whole — and its keys relate to that
+composite by the same rule, so a whole key over a part the pairs mean is `broadMatch`. A pair the table does not hold is
+`unknown`, stated with why: a key the source lacks, a key the table excludes on purpose with its recorded reason, or a
+source the table does not include; keys compare exactly as their source spells them. Pairs that share no system are a
+`conflict` naming them — atlas picks none. A bare folder name is the union of what every folder vocabulary means by it,
+so a version stated with one is not applied, and the answer says so.
 
-_Settled (issue #68):_ **public platform identities are a different case**, and atlas carries them. Every catalogue
-system declares a `<platform>` tag — a live fact of the machine, ES-DE's own scraping vocabulary — and which public
-identities correspond to a platform (IGDB by numeric id, since slugs drift under a stable id; libretro's names; the
-ScreenScraper and TheGamesDB ids ES-DE's own scrapers map) is world knowledge exactly like a firmware hash: versioned,
-source-cited, regenerated from pinned upstreams (`atlas/data/platform_ids_crosswalk.json`, generator in `scripts/`). The
-split holds the boundary rule on both halves — which tags a system carries is always read, never tabled; what a platform
-id publicly _is_ lives nowhere on any machine and is packaged with provenance. What stays out is unchanged: per-product
-system slugs (RomM publishes its own `igdb_slug` per platform, so a client joins on the IGDB id and needs no RomM column
-here), and anything atlas would have to invent rather than cite.
+The sources are cited columns, each a pinned upstream with its licence and the owner's decision to ship it recorded in
+`atlas/data/SOURCES.md`: ES-DE's system names and platform ids, RetroDECK's catalogue and EmuDeck's ROM folders, RomM's
+slugs and folder aliases, the libretro database names the cores' `.info` files declare, Batocera, KNULLI and ROCKNIX,
+and the IGDB, ScreenScraper and TheGamesDB ids. A server product's slugs are a source like any other — versioned and
+cited, no longer an excluded namespace. Identifiers come only from projects that already republish them under MIT or
+AGPL, never from the providers — the scraper ids from ES-DE's own scraper maps and RomM's ScreenScraper list (which adds
+the ids ES-DE's map lacks, such as Doom and the CPS boards), the IGDB ids and slugs from RomM's IGDB platform list —
+with their notices, and Wikidata (CC0) is a cross-check and a second citation, not the origin.
+`scripts/generate_platform_table.py` derives every mechanical join from the pins and names its rule on each mapping; the
+hand judgements sit in `atlas/data/platform_overrides.json`, each with a reason and anchored on a `(source, key)` pair,
+and the loader applies them, citing a merge or a map by its anchors' own citations and whatever further evidence it
+states. `scripts/check_platform_table.py` is the release check: every key placed or excluded with a reason, every row
+classified by kind; the loader itself refuses an uncited mapping and a generated relation other than its key's row count
+implies. Every single-key answer is recorded in a committed snapshot of its projection, so a regeneration that moves any
+key's mapping fails until the snapshot is renewed in the same change.
 
-_Settled (issue #584):_ a public id can stand for one **system** whose tag it shares with others — ScreenScraper's CPS1
-id names `cps1`, which ES-DE tags `arcade` like every arcade system — and a platform-keyed row would hand it to all of
-them. Such ids sit in a second table keyed by system (`atlas/data/platform_ids_by_system.json`, same provenance rules,
-its own generator), and an id listed there wins over the crosswalk: the forward answer names the system in `systems` and
-leaves `platforms` empty, and the system is qualified by this machine like any tag match. A row may name only an atlas
-system id, so a system's `absent` match always has vocabulary tags to carry.
+Stability is promised for the sources' keys as they stand at the pinned versions and for the table version, nothing
+else: every answer states the table version and, per source, the pinned version of each project its column is read from;
+a pair's stated source version matches when it is one of them, and otherwise carries a caveat naming them. The table
+version stays 1 until the first release that carries the table and counts every content change after it. The machine
+half of the platform question — which of the named systems this installation declares — stays read live
+(`systems_for_platform`, `systems_for_platforms`, `platform_ids`).
 
-_Settled (item 20b):_ the firmware route speaks the same ids everywhere. The `systemname` map's values are ES-DE ids
-(map version 2, `atlas/firmware.py` — per-entry citations into the deployed `es_systems.xml` and the shipped `.info`
-files), so a catalogue-less arrangement answers `firmware_for_system("dreamcast")` exactly like a catalogued one, and
-the libretro-derived slugs (`dc`, `pce`, …) are internal history. What remains is a fact about the world, not a seam: a
-handful of systems exist on supported machines and in no ES-DE build (`SYSTEMS_WITHOUT_CATALOGUE_ID` — `bk`, `ti83`,
-`ep128`), and those answer atlas's own spelling marked with `system-not-in-catalogue`, the same form `_unknown` takes —
-a token no catalogue declares, plus a structured caveat saying why. Two guards hold the map to its word: every value
-must be an id or a declared own spelling, and the recorded evidence joins (fullname, catalogue-launches-core) are re-run
-against the deployed `es_systems.xml`. A systemname the map does not know still files mechanically (`SOURCE_SLUG`) —
-visible in `system_source`, and marked as derived where the core spans systems.
+_Settled (item 20b, revised by #784 D20, D45, D46):_ the firmware route names systems the way the installation does. The
+`systemname` map's values are pairs (map version 3, `atlas/firmware.py`, its re-pointed entries cited): an ES-DE name
+wherever an ES-DE build names the system, and another source's key where none does — RomM's `ti-83`, libretro's
+`BK-0010/BK-0011` and `Enterprise - 128`. An installation names a filed system by its own source where one key names it
+there, and otherwise by that cited pair, whose emulators no catalogue can enumerate or deny, so they come from the
+installed cores on every arrangement. On a bare RetroArch a core is named by its libretro database names, and one that
+declares none by the pair `atlas/data/core_systems.json` cites for it, translated into libretro's key where the table
+names exactly one; a tripwire holds those pairs against the deployed cores. No word is formed from a `systemname`: one
+the map does not hold leaves the naming to the core (`system_source` `core`), and where nothing names one system the
+file is filed under `_unknown`, a statement about the core. Two guards hold the map: every ES-DE value is an ES-DE name
+and every other value a key its source holds in the table, and the recorded evidence joins (fullname,
+catalogue-launches-core) are re-run against the deployed `es_systems.xml`.
 
 ## Settled decisions
 
@@ -640,16 +685,18 @@ visible in `system_source`, and marked as derived where the core spans systems.
   with every core release. Everything else files a file by what its whole _core_ is called, which holds exactly while
   the core covers one system, and the `.info` says when it does not: `database` names every system the core serves. When
   a declaration falls back on a multi-system core, the answer carries `system-assignment-derived` naming the exact
-  files; a core with no `systemname` at all is a different state with its own code. `database` is read as that signal
-  only — it is a different vocabulary (`Sinclair - ZX 81` where `systemname` says `ZX81`), so assigning from it would
-  mean maintaining a second table of the same size.
-- **An empty answer says which kind of empty it is.** `system-unknown` means nothing here covers that identifier — a
-  consumer that failed to translate its own vocabulary lands there. Where the subject _is_ covered, an empty requirement
-  list has three further reasons and each carries its own code, because each is a different instruction:
-  `no-firmware-declaration` — every declaration source was read and none names a file, so the absence is established;
-  `no-firmware-requirement` — firmware is declared here and none of it became a requirement (refused, or outside the
-  enumeration its own core performs), so the per-emulator entries say which file went where; and
-  `firmware-declaration-unknown` — what is declared could not be established at all, because the enumeration did not
+  files; a core with no `systemname` at all is a different state with its own code. `database` is that signal, and it is
+  also a name since #784 D46 and D50: a bare RetroArch names a core by it, and an ES-DE frontend translates it through
+  the platform table where the `systemname` map holds none, so the second vocabulary is mapped by the table rather than
+  by a hand-kept list of the same size.
+- **An empty answer says which kind of empty it is.** `system-unknown` means nothing here covers that system — a name
+  the installation's catalogue does not declare, or pairs that name none of its systems; pairs naming several that
+  answer differently, or conflicting ones, say so with `system-ambiguous` and `system-pairs-conflict` instead. Where the
+  subject _is_ covered, an empty requirement list has three further reasons and each carries its own code, because each
+  is a different instruction: `no-firmware-declaration` — every declaration source was read and none names a file, so
+  the absence is established; `no-firmware-requirement` — firmware is declared here and none of it became a requirement
+  (refused, or outside the enumeration its own core performs), so the per-emulator entries say which file went where;
+  and `firmware-declaration-unknown` — what is declared could not be established at all, because the enumeration did not
   happen or nothing in it could be read. One code for several of these would read as the mildest of them: "nothing
   needed" where the right instruction is "you asked in the wrong vocabulary", or worse, where the truth is that atlas
   never got to look. That last one is the rule behind the split: a claim about the machine requires that the enumeration

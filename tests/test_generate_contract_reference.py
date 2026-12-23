@@ -478,7 +478,7 @@ class TestTheProseTheAnswerTypesCarry:
             attributes=3, docstrings=2, commented=0
         )
         assert reference.attribute_prose([CoreDeclarations]) == reference.AttributeProse(
-            attributes=12, docstrings=0, commented=1
+            attributes=14, docstrings=0, commented=2
         )
 
     def test_an_attribute_that_says_nothing_is_still_counted(self) -> None:
@@ -941,6 +941,10 @@ class TestAPostInitCheckAgainstAnImportedTupleNamesIt:
                 cell.replace("\0", "|").strip()
                 for cell in line.strip().strip("|").replace("\\|", "\0").split("|")
             ]
+            # The "shape it carried" table names a field too, in three cells: it
+            # is not a field row, and has no column naming a tuple.
+            if len(cells) < 7:
+                continue
             rows[cells[0].strip(" `")] = cells[6]
         assert "`FIRMWARE_LOCATING`" in rows["cores[].locating"], rows["cores[].locating"]
         assert "`CORE_DECLARATION_STATES`" in rows["cores[].declaration"]
@@ -1584,6 +1588,9 @@ class TestTheDataRegistryReading:
         assert set(named) == set(atlas.ENUMERATED_DATA)
         assert named == {
             ("core-mode-unestablished", "reason"): "CORE_MODE_UNESTABLISHED_REASONS",
+            ("frontend-name-unscanned", "kind"): "SCANNED_KINDS",
+            ("frontend-name-unscanned", "reason"): "UNSCANNED_REASONS",
+            ("entry-directory-unread", "reason"): "DIRECTORY_UNREAD_REASONS",
             ("core-unqueryable", "reason"): "CORE_UNANSWERED_STATUSES",
             ("filenames-content-conditional", "files_established_for"): (
                 "FILES_ESTABLISHED_FOR_TOKENS"
@@ -1616,6 +1623,20 @@ class TestTheDataRegistryReading:
             ("opens-format-refused", "effect"): "OPENS_EFFECTS",
             ("opens-path-too-long", "effect"): "OPENS_EFFECTS",
             ("opens-playlist-refused", "effect"): "OPENS_EFFECTS",
+            ("save-format-build-unconfirmed", "side"): "PORTABILITY_SIDES",
+            ("save-format-unrecorded", "side"): "PORTABILITY_SIDES",
+            ("save-answer-unresolved", "side"): "PORTABILITY_SIDES",
+            ("entry-label-unknown", "side"): "PORTABILITY_SIDES",
+            ("save-record-ambiguous", "side"): "PORTABILITY_SIDES",
+            ("save-record-partial", "side"): "PORTABILITY_SIDES",
+            ("save-record-unrecorded", "side"): "PORTABILITY_SIDES",
+            ("save-format-build-unconfirmed", "reason"): "BUILD_UNCONFIRMED_REASONS",
+            ("save-part-unestablished", "reason"): "PART_UNESTABLISHED_REASONS",
+            ("save-part-unestablished", "cartridges"): "CARTRIDGE_STATEMENTS",
+            ("save-part-unestablished", "other_cartridges"): "CARTRIDGE_STATEMENTS",
+            ("save-part-unestablished", "source_length"): "SAVE_LENGTH_RULES",
+            ("save-part-unestablished", "target_length"): "SAVE_LENGTH_RULES",
+            ("save-part-unestablished", "region"): "SAVE_REGIONS",
         }
 
     def test_contents_alone_do_not_identify_a_name(self) -> None:

@@ -74,6 +74,9 @@
                 "granularity": "per-game-files",
                 "role": "memory-card",
                 "size_fixed": false,
+                "slots": [
+                  "1"
+                ],
                 "unit": {
                   "kind": "own-folders-by-prefix",
                   "members": [
@@ -93,6 +96,9 @@
                 "granularity": "shared-card",
                 "role": "memory-card",
                 "size_fixed": true,
+                "slots": [
+                  "2"
+                ],
                 "unit": null
               }
             ]
@@ -240,6 +246,9 @@
                 "granularity": "per-game-files",
                 "role": "memory-card",
                 "size_fixed": false,
+                "slots": [
+                  "1"
+                ],
                 "unit": {
                   "kind": "own-folders-by-prefix",
                   "members": [],
@@ -256,6 +265,9 @@
                 "granularity": "shared-card",
                 "role": "memory-card",
                 "size_fixed": true,
+                "slots": [
+                  "2"
+                ],
                 "unit": null
               }
             ]
@@ -404,6 +416,9 @@
                 "granularity": "per-game-files",
                 "role": "memory-card",
                 "size_fixed": false,
+                "slots": [
+                  "1"
+                ],
                 "unit": {
                   "kind": "own-folders-by-prefix",
                   "members": [
@@ -423,6 +438,9 @@
                 "granularity": "shared-card",
                 "role": "memory-card",
                 "size_fixed": true,
+                "slots": [
+                  "2"
+                ],
                 "unit": null
               }
             ]
@@ -570,6 +588,9 @@
                 "granularity": "per-game-files",
                 "role": "memory-card",
                 "size_fixed": false,
+                "slots": [
+                  "1"
+                ],
                 "unit": {
                   "kind": "own-folders-by-prefix",
                   "members": [
@@ -589,6 +610,9 @@
                 "granularity": "shared-card",
                 "role": "memory-card",
                 "size_fixed": true,
+                "slots": [
+                  "2"
+                ],
                 "unit": null
               }
             ]
@@ -735,6 +759,9 @@
                 "granularity": "per-game-files",
                 "role": "memory-card",
                 "size_fixed": false,
+                "slots": [
+                  "1"
+                ],
                 "unit": {
                   "kind": "own-folders-by-prefix",
                   "members": [
@@ -753,6 +780,9 @@
                 "granularity": "shared-card",
                 "role": "memory-card",
                 "size_fixed": true,
+                "slots": [
+                  "2"
+                ],
                 "unit": null
               }
             ]
@@ -899,6 +929,9 @@
                 "granularity": "per-game-files",
                 "role": "memory-card",
                 "size_fixed": false,
+                "slots": [
+                  "1"
+                ],
                 "unit": null
               },
               {
@@ -909,6 +942,9 @@
                 "granularity": "shared-card",
                 "role": "memory-card",
                 "size_fixed": true,
+                "slots": [
+                  "2"
+                ],
                 "unit": null
               }
             ]
@@ -1047,6 +1083,9 @@
                 "granularity": "per-game-files",
                 "role": "memory-card",
                 "size_fixed": false,
+                "slots": [
+                  "1"
+                ],
                 "unit": null
               },
               {
@@ -1057,6 +1096,9 @@
                 "granularity": "shared-card",
                 "role": "memory-card",
                 "size_fixed": true,
+                "slots": [
+                  "2"
+                ],
                 "unit": null
               }
             ]
@@ -1194,6 +1236,9 @@
                 "granularity": "per-game-files",
                 "role": "memory-card",
                 "size_fixed": false,
+                "slots": [
+                  "1"
+                ],
                 "unit": null
               },
               {
@@ -1204,6 +1249,9 @@
                 "granularity": "shared-card",
                 "role": "memory-card",
                 "size_fixed": true,
+                "slots": [
+                  "2"
+                ],
                 "unit": null
               }
             ]
@@ -1342,6 +1390,9 @@
                 "granularity": "shared-card",
                 "role": "memory-card",
                 "size_fixed": true,
+                "slots": [
+                  "1"
+                ],
                 "unit": null
               },
               {
@@ -1352,6 +1403,9 @@
                 "granularity": "shared-card",
                 "role": "memory-card",
                 "size_fixed": true,
+                "slots": [
+                  "2"
+                ],
                 "unit": null
               }
             ]
@@ -1473,6 +1527,9 @@
                 "granularity": "per-game-files",
                 "role": "memory-card",
                 "size_fixed": false,
+                "slots": [
+                  "1"
+                ],
                 "unit": null
               },
               {
@@ -1483,6 +1540,9 @@
                 "granularity": "shared-card",
                 "role": "memory-card",
                 "size_fixed": true,
+                "slots": [
+                  "2"
+                ],
                 "unit": null
               }
             ]
@@ -1614,6 +1674,9 @@
                 "granularity": "per-game-files",
                 "role": "memory-card",
                 "size_fixed": false,
+                "slots": [
+                  "1"
+                ],
                 "unit": null
               },
               {
@@ -1624,6 +1687,9 @@
                 "granularity": "shared-card",
                 "role": "memory-card",
                 "size_fixed": true,
+                "slots": [
+                  "2"
+                ],
                 "unit": null
               }
             ]
@@ -1762,6 +1828,9 @@
                 "granularity": "per-game-files",
                 "role": "memory-card",
                 "size_fixed": false,
+                "slots": [
+                  "1"
+                ],
                 "unit": null
               },
               {
@@ -1770,6 +1839,9 @@
                 "granularity": "per-game-files",
                 "role": "memory-card",
                 "size_fixed": false,
+                "slots": [
+                  "2"
+                ],
                 "unit": null
               }
             ]

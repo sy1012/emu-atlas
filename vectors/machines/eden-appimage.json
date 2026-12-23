@@ -41,7 +41,10 @@
         "catalogue": {
           "entries": [
             {
-              "system": "switch",
+              "system": {
+                "source": "esde",
+                "key": "switch"
+              },
               "label": "Eden (AppImage)",
               "kind": "standalone",
               "core_so": null,
@@ -67,7 +70,17 @@
                 "kind": "eden_appimage"
               }
             }
-          ]
+          ],
+          "resolution": {
+            "status": "resolved",
+            "system": {
+              "source": "esde",
+              "key": "switch"
+            },
+            "relation": "exactMatch",
+            "candidates": [],
+            "translation": null
+          }
         }
       }
     },
@@ -111,7 +124,10 @@
         ],
         "launch_command": {
           "entry": {
-            "system": "switch",
+            "system": {
+              "source": "esde",
+              "key": "switch"
+            },
             "label": "Eden (AppImage)",
             "kind": "standalone",
             "core_so": null,
@@ -158,7 +174,17 @@
                 "kind": "eden_appimage"
               }
             }
-          ]
+          ],
+          "resolution": {
+            "status": "resolved",
+            "system": {
+              "source": "esde",
+              "key": "switch"
+            },
+            "relation": "exactMatch",
+            "candidates": [],
+            "translation": null
+          }
         }
       }
     },
@@ -218,6 +244,7 @@
                 "granularity": "per-game-directory",
                 "role": "battery",
                 "size_fixed": false,
+                "slots": [],
                 "unit": {
                   "kind": "own-folder",
                   "members": null,
@@ -306,6 +333,7 @@
                 "granularity": "per-game-directory",
                 "role": "battery",
                 "size_fixed": false,
+                "slots": [],
                 "unit": {
                   "kind": "own-folder",
                   "members": null,
@@ -398,6 +426,7 @@
                 "granularity": "per-game-directory",
                 "role": "battery",
                 "size_fixed": false,
+                "slots": [],
                 "unit": {
                   "kind": "own-folder",
                   "members": null,
@@ -490,6 +519,7 @@
                 "granularity": "per-game-directory",
                 "role": "battery",
                 "size_fixed": false,
+                "slots": [],
                 "unit": {
                   "kind": "own-folder",
                   "members": null,
@@ -576,6 +606,7 @@
                 "granularity": "per-game-directory",
                 "role": "battery",
                 "size_fixed": false,
+                "slots": [],
                 "unit": null
               }
             ]
@@ -673,6 +704,7 @@
                 "granularity": "per-game-directory",
                 "role": "battery",
                 "size_fixed": false,
+                "slots": [],
                 "unit": {
                   "kind": "own-folder",
                   "members": null,
@@ -745,7 +777,7 @@
               {
                 "code": "appimage-ambiguous",
                 "data": {
-                  "candidates": [
+                  "appimages": [
                     "/home/deck/AppImages/eden-nightly.AppImage",
                     "/home/deck/Applications/Eden-Linux-v0.2.1-amd64.AppImage"
                   ]
@@ -756,7 +788,10 @@
         ],
         "launch_command": {
           "entry": {
-            "system": "switch",
+            "system": {
+              "source": "esde",
+              "key": "switch"
+            },
             "label": "Eden (AppImage)",
             "kind": "standalone",
             "core_so": null,
@@ -770,7 +805,7 @@
               {
                 "code": "appimage-ambiguous",
                 "data": {
-                  "candidates": [
+                  "appimages": [
                     "/home/deck/AppImages/eden-nightly.AppImage",
                     "/home/deck/Applications/Eden-Linux-v0.2.1-amd64.AppImage"
                   ]
@@ -783,7 +818,7 @@
             {
               "code": "appimage-ambiguous",
               "data": {
-                "candidates": [
+                "appimages": [
                   "/home/deck/AppImages/eden-nightly.AppImage",
                   "/home/deck/Applications/Eden-Linux-v0.2.1-amd64.AppImage"
                 ]
@@ -795,7 +830,17 @@
                 "kind": "eden_appimage"
               }
             }
-          ]
+          ],
+          "resolution": {
+            "status": "resolved",
+            "system": {
+              "source": "esde",
+              "key": "switch"
+            },
+            "relation": "exactMatch",
+            "candidates": [],
+            "translation": null
+          }
         }
       }
     },
@@ -840,7 +885,7 @@
               {
                 "code": "appimage-ambiguous",
                 "data": {
-                  "candidates": [
+                  "appimages": [
                     "/home/deck/AppImages/eden-nightly.AppImage",
                     "/home/deck/Applications/Eden-Linux-v0.2.1-amd64.AppImage"
                   ]
@@ -853,7 +898,7 @@
           "unresolved": {
             "code": "appimage-ambiguous",
             "data": {
-              "candidates": [
+              "appimages": [
                 "/home/deck/AppImages/eden-nightly.AppImage",
                 "/home/deck/Applications/Eden-Linux-v0.2.1-amd64.AppImage"
               ]
@@ -934,10 +979,21 @@
             {
               "code": "firmware-declaration-unknown",
               "data": {
-                "system": "switch"
+                "source": "esde",
+                "key": "switch"
               }
             }
-          ]
+          ],
+          "resolution": {
+            "status": "resolved",
+            "system": {
+              "source": "esde",
+              "key": "switch"
+            },
+            "relation": "exactMatch",
+            "candidates": [],
+            "translation": null
+          }
         }
       }
     }
